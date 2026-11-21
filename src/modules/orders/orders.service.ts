@@ -4764,7 +4764,9 @@ export class OrdersService {
 
     const estimatedCost = order.customDetails?.estimatedItemCost || 0;
     const itemCostBuffer = order.customDetails?.itemCostBuffer || 0;
-    const totalHeldByRider = estimatedCost + itemCostBuffer;
+    const expectedWithBuffer = estimatedCost + itemCostBuffer + (order.deliveryFee || 0) + (order.serviceFee || 0);
+    const bufferPaid = Math.abs((order.total || 0) - expectedWithBuffer) < 1;
+    const totalHeldByRider = estimatedCost + (bufferPaid ? itemCostBuffer : 0);
     const difference = totalHeldByRider - data.actualItemCost;
 
     order.actualItemCost = data.actualItemCost;
@@ -5330,7 +5332,9 @@ export class OrdersService {
 
     const itemCost = order.customDetails?.estimatedItemCost || 0;
     const itemCostBuffer = order.customDetails?.itemCostBuffer || 0;
-    const maxAllowedDisbursement = itemCost + itemCostBuffer;
+    const expectedWithBuffer = itemCost + itemCostBuffer + (order.deliveryFee || 0) + (order.serviceFee || 0);
+    const bufferPaid = Math.abs((order.total || 0) - expectedWithBuffer) < 1;
+    const maxAllowedDisbursement = itemCost + (bufferPaid ? itemCostBuffer : 0);
     
     if (maxAllowedDisbursement <= 0) {
       throw new BadRequestException('No item cost to disburse');
@@ -5388,7 +5392,7 @@ export class OrdersService {
     }
     
     if (transferAmount > maxAllowedDisbursement) {
-      throw new BadRequestException(`Cannot transfer more than the customer paid (₦${maxAllowedDisbursement.toLocaleString()})`);
+      throw new BadRequestException(`Cannot transfer more than the customer's item budget (₦${maxAllowedDisbursement.toLocaleString()}). Please request customer price approval if the items cost more.`);
     }
 
     const transferRef = `VENDOR-${order.orderNumber}-${uuidv4().slice(0, 6).toUpperCase()}`;
