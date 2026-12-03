@@ -162,6 +162,16 @@ export class OrdersService {
     return this.batchDeliveryService.getBatchStatus();
   }
 
+  /**
+   * The number to message.
+   *
+   * Some accounts keep a separate whatsappNumber; when it exists it is the one the bot can actually reach.
+   */
+  private phoneOf(user: any): string | null {
+    if (!user) return null;
+    return user.whatsappNumber || user.phone || null;
+  }
+
   private async notifyOrderStatusUpdate(order: any, status: OrderStatus, note?: string) {
     const title = 'Order Update';
     let body = `Your order #${order.orderNumber} is now ${status.replace(/_/g, ' ').toLowerCase()}`;
@@ -188,6 +198,44 @@ export class OrdersService {
     ];
     const skipSms = !majorStatuses.includes(status);
 
+    // A rider taking a paid order is news the customer has been waiting for; it used to be skipped entirely.
+    if (customerId && note === 'Order accepted by errander' && status !== OrderStatus.AWAITING_PAYMENT) {
+      const riderName = order.errander?.firstName
+        ? `${order.errander.firstName} ${order.errander.lastName || ''}`.trim()
+        : 'your Errand Ninja';
+      const assignedBody = `${riderName} accepted order #${order.orderNumber} and is on the way to collect it.`;
+      await this.notificationsService.sendNotification(customerId.toString(), {
+        title: 'Errand Ninja assigned',
+        body: assignedBody,
+        type: 'ORDER_STATUS_UPDATE',
+        data: statusData,
+        skipSms: false,
+      });
+      this.notificationsGateway.sendOrderStatusUpdate(customerId.toString(), {
+        title: 'Errand Ninja assigned',
+        body: assignedBody,
+        ...statusData,
+      });
+      this.userModel
+        .findById(customerId)
+        .select('firstName whatsappNumber phone')
+        .then((cust: any) => {
+          const phone = this.phoneOf(cust);
+          if (!phone) return;
+          return this.notificationsService.sendWhatsApp(
+            phone,
+            [
+              `Hi ${cust.firstName || 'there'}, Erranders Bot here 🤖`,
+              '',
+              `${riderName} has accepted your order #${order.orderNumber} and is heading to pick it up.`,
+              '',
+              'You can follow the rider live in the app.',
+            ].join('\n'),
+          );
+        })
+        .catch((e: any) => this.logger.warn(`Rider-assigned WhatsApp failed for #${order.orderNumber}: ${e.message}`));
+    }
+
     // Notify Customer (stored + real-time)
     if (customerId && (status === OrderStatus.AWAITING_PAYMENT || note !== 'Order accepted by errander')) {
       await this.notificationsService.sendNotification(customerId.toString(), {
@@ -202,17 +250,29 @@ export class OrdersService {
         this.logger.warn(`Failed to dispatch order status WhatsApp for #${order.orderNumber}: ${e.message}`);
       });
 
-      // Send dedicated SMS with 4-digit Delivery PIN when order is picked up or in transit
+      // Send dedicated SMS and WhatsApp with the 4-digit Delivery PIN when the rider collects the order
       if ((status === OrderStatus.PICKED_UP || status === OrderStatus.IN_TRANSIT) && order.deliveryPin) {
-        this.userModel.findById(customerId).select('phone').then(customerUser => {
+        this.userModel.findById(customerId).select('firstName whatsappNumber phone').then(customerUser => {
+          const pinText = `Erranders: Your Errand Ninja has picked up order #${order.orderNumber}! Your 4-digit Delivery PIN is: ${order.deliveryPin}. Share this PIN with the rider upon arrival to collect your order.`;
           if (customerUser?.phone) {
-            this.notificationsService.sendSMS(
-              customerUser.phone,
-              `Erranders: Your Errand Ninja has picked up order #${order.orderNumber}! Your 4-digit Delivery PIN is: ${order.deliveryPin}. Share this PIN with the rider upon arrival to collect your order.`,
-              { forceSms: true }
-            ).catch(e => this.logger.warn(`Failed to send Delivery PIN SMS: ${e.message}`));
+            this.notificationsService.sendSMS(customerUser.phone, pinText, { forceSms: true })
+              .catch(e => this.logger.warn(`Failed to send Delivery PIN SMS: ${e.message}`));
           }
-        }).catch(e => this.logger.warn(`Error finding customer for SMS: ${e.message}`));
+          const waPhone = this.phoneOf(customerUser);
+          if (waPhone) {
+            this.notificationsService.sendWhatsApp(
+              waPhone,
+              [
+                `Hi ${(customerUser as any).firstName || 'there'}, Erranders Bot here 🤖`,
+                '',
+                `Your rider has collected order #${order.orderNumber}.`,
+                '',
+                `*Delivery PIN: ${order.deliveryPin}*`,
+                'Give this code to the rider when they arrive. Do not share it before the items are in your hands.',
+              ].join('\n'),
+            ).catch(e => this.logger.warn(`Delivery PIN WhatsApp failed for #${order.orderNumber}: ${e.message}`));
+          }
+        }).catch(e => this.logger.warn(`Error finding customer for Delivery PIN: ${e.message}`));
       }
     }
 
@@ -3290,6 +3350,30 @@ export class OrdersService {
       this.logger.error(`Failed to broadcast order cancellation: ${e.message}`);
     }
 
+    // Tell the assigned rider in the channel they will actually look at
+    if (order.errander) {
+      try {
+        const riderUser: any = await this.userModel.findById(order.errander).select('firstName whatsappNumber phone');
+        const riderPhone = this.phoneOf(riderUser);
+        if (riderPhone) {
+          await this.notificationsService.sendWhatsApp(
+            riderPhone,
+            [
+              `Hi ${riderUser?.firstName || 'there'}, Erranders Bot here 🤖`,
+              '',
+              `Order #${order.orderNumber} has been cancelled by the customer.`,
+              reason ? `Reason: ${reason}` : '',
+              '',
+              'Do not collect or deliver it. If you already spent on it, open the order and raise the cancellation so support can see it.',
+            ].filter(Boolean).join('\n'),
+            { isPriority: true },
+          );
+        }
+      } catch (e: any) {
+        this.logger.warn(`Cancellation WhatsApp to rider failed for #${order.orderNumber}: ${e.message}`);
+      }
+    }
+
     // Notify Support Team aggressively
     await this.notificationsService.notifySupportTeam(`User just cancelled order #${order.orderNumber}. Reason: ${reason}`);
 
@@ -3531,6 +3615,34 @@ export class OrdersService {
       data: { orderId: order._id.toString(), type: 'ping', senderName, orderNumber: order.orderNumber, target },
       skipSms: false
     });
+
+    /*
+     * And on WhatsApp. A ping is a person asking another person to respond now; push can be off and SMS only works when
+     * a provider is configured, so the bot channel is the one that actually reaches them.
+     */
+    try {
+      const targetDoc: any = await this.userModel.findById(targetUserId).select('firstName whatsappNumber phone');
+      const targetPhone = this.phoneOf(targetDoc) || fallbackPhone;
+      if (targetPhone) {
+        const pingLink = target === 'vendor'
+          ? `https://vendor.erranders.org/orders`
+          : `https://www.erranders.org/dashboard/orders/${order._id}`;
+        await this.notificationsService.sendWhatsApp(
+          targetPhone,
+          [
+            `🔔 *Ping from ${senderName}*`,
+            '',
+            `Order #${order.orderNumber}`,
+            message ? `"${message}"` : `${senderName} is trying to reach you about this order.`,
+            '',
+            `Open the order: ${pingLink}`,
+          ].join('\n'),
+          { isPriority: true },
+        );
+      }
+    } catch (e: any) {
+      this.logger.warn(`Ping WhatsApp failed for order #${order.orderNumber} (${target}): ${e.message}`);
+    }
 
     return { success: true, message: `Pinged ${target} successfully` };
   }
@@ -4810,6 +4922,36 @@ export class OrdersService {
       } catch (e) {
         this.logger.warn(`Failed to notify customer about reconciliation: ${e}`);
       }
+
+      // WhatsApp as well: the customer has to act on this before the rider can be paid or refunded.
+      try {
+        const custDoc: any = await this.userModel.findById(customerId).select('firstName whatsappNumber phone');
+        const custPhone = this.phoneOf(custDoc);
+        if (custPhone) {
+          await this.notificationsService.sendWhatsApp(
+            custPhone,
+            [
+              `Hi ${custDoc?.firstName || 'there'}, Erranders Bot here 🤖`,
+              '',
+              `*Your rider has submitted the real cost for order #${order.orderNumber}.*`,
+              '',
+              `Estimated: ₦${estimatedCost.toLocaleString()}`,
+              `Actual: ₦${data.actualItemCost.toLocaleString()}`,
+              difference > 0
+                ? `Refund to you: ₦${difference.toLocaleString()}`
+                : difference < 0
+                  ? `Extra covered by the rider: ₦${Math.abs(difference).toLocaleString()}`
+                  : 'No difference to settle.',
+              '',
+              data.note ? `Rider note: "${data.note}"` : '',
+              `Approve it here: https://www.erranders.org/dashboard/orders/${order._id}`,
+            ].filter(Boolean).join('\n'),
+            { isPriority: true },
+          );
+        }
+      } catch (e: any) {
+        this.logger.warn(`Reconciliation WhatsApp failed for #${order.orderNumber}: ${e.message}`);
+      }
     }
 
     this.logger.log(`Reconciliation submitted for order ${order.orderNumber}: estimated ₦${estimatedCost}, actual ₦${data.actualItemCost}, refund ₦${order.refundAmount}`);
@@ -4833,6 +4975,34 @@ export class OrdersService {
 
     order.reconciliationStatus = 'approved';
     await order.save();
+
+    // Tell the rider the money question is settled, so they can hand over with confidence.
+    if (order.errander) {
+      try {
+        const riderDoc: any = await this.userModel.findById(order.errander).select('firstName whatsappNumber phone');
+        const riderPhone = this.phoneOf(riderDoc);
+        if (riderPhone) {
+          await this.notificationsService.sendWhatsApp(
+            riderPhone,
+            [
+              `Hi ${riderDoc?.firstName || 'there'}, Erranders Bot here 🤖`,
+              '',
+              `The customer approved your cost submission on order #${order.orderNumber}.`,
+              order.refundAmount && order.refundAmount > 0
+                ? `They are being refunded ₦${Number(order.refundAmount).toLocaleString()}.`
+                : order.shortfallAmount && order.shortfallAmount > 0
+                  ? `₦${Number(order.shortfallAmount).toLocaleString()} was charged to cover the difference.`
+                  : 'No money is owed either way.',
+              '',
+              'Carry on with the delivery 🛵',
+            ].join('\n'),
+            { isPriority: true },
+          );
+        }
+      } catch (e: any) {
+        this.logger.warn(`Reconciliation approval WhatsApp to rider failed for #${order.orderNumber}: ${e.message}`);
+      }
+    }
 
     // If customer underpaid (over-budget), charge their wallet and UPDATE estimated cost so vendor transfer can succeed
     if (order.shortfallAmount && order.shortfallAmount > 0) {
