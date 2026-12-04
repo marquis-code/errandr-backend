@@ -165,6 +165,14 @@ export class ErrandersService {
     );
   }
 
+  /** A rider opts into cold-chain work. Pharmacy orders that need it are refused until this is on. */
+  async setColdChainBag(userId: string, hasColdChainBag: boolean): Promise<Errander> {
+    const errander = await this.getOrCreateErrander(userId);
+    (errander as any).hasColdChainBag = hasColdChainBag;
+    await errander.save();
+    return errander;
+  }
+
   async toggleStatus(userId: string): Promise<Errander> {
     const errander = await this.getOrCreateErrander(userId);
     

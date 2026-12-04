@@ -104,6 +104,14 @@ export class ErrandersController {
     return this.errandersService.updateLocation((user._id as unknown) as string, body.coordinates);
   }
 
+  @Put('cold-chain')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Declare whether this rider carries an insulated bag for cold-chain medicine' })
+  setColdChain(@CurrentUser() user: User, @Body() body: { hasColdChainBag: boolean }) {
+    return this.errandersService.setColdChainBag((user._id as unknown) as string, Boolean(body?.hasColdChainBag));
+  }
+
   @Put('toggle-status')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

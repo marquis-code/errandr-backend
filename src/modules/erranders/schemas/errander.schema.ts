@@ -70,6 +70,10 @@ export class Errander extends Document {
   @Prop({ default: 1 })
   verificationLevel: number; // 1: Window Shopper, 2: Basic, 3: Pro
 
+  /** Declared by the rider: they carry an insulated bag for cold-chain medicine. */
+  @Prop({ default: false })
+  hasColdChainBag: boolean;
+
   @Prop()
   idCardImage: string;
 

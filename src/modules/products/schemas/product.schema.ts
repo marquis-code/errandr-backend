@@ -61,6 +61,10 @@ export class Product extends Document {
   @Prop({ type: String, default: '' })
   nafdacNumber?: string;
 
+  /** When the expiry watchdog last warned about this item. */
+  @Prop({ type: Date, default: null })
+  expiryNotifiedAt?: Date;
+
   /** Needs 2-8C handling. Standard insulated food bags are not cold chain. */
   @Prop({ type: Boolean, default: false })
   isColdChain?: boolean;

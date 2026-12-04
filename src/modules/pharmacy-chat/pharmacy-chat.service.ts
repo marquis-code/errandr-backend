@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { NotificationsService } from '../notifications/notifications.service';
+import { WalletsService } from '../wallets/wallets.service';
 import { PharmacyConversation, PharmacyConversationDocument } from './schemas/pharmacy-conversation.schema';
 
 @Injectable()
@@ -15,6 +16,7 @@ export class PharmacyChatService {
     @InjectModel('Product') private readonly productModel: Model<any>,
     @InjectModel('User') private readonly userModel: Model<any>,
     private readonly notificationsService: NotificationsService,
+    private readonly walletsService: WalletsService,
   ) {}
 
   /** A customer starts a thread. The pharmacy is told immediately, by WhatsApp. */
@@ -187,6 +189,21 @@ export class PharmacyChatService {
     if (!order) throw new NotFoundException('Order not found');
     if (String(order.vendor) !== String((vendor as any)._id)) throw new ForbiddenException('Not your order');
 
+    /*
+     * Rejecting a prescription is the pharmacy refusing to dispense. The customer must not pay for that: the money goes
+     * back to their wallet before the order is closed, so a refusal never leaves a student out of pocket.
+     */
+    let refunded = 0;
+    if (decision === 'rejected' && order.paymentStatus === 'paid' && Number(order.total) > 0) {
+      await this.walletsService.creditWallet(
+        String(order.customer),
+        Number(order.total),
+        `Refund: prescription not accepted for order #${order.orderNumber}`,
+        String(order._id),
+      );
+      refunded = Number(order.total);
+    }
+
     await orders.updateOne(
       { _id: order._id },
       {
@@ -195,7 +212,7 @@ export class PharmacyChatService {
           'pharmacistReview.reviewedBy': String(userId),
           'pharmacistReview.reviewedAt': new Date(),
           'pharmacistReview.note': note,
-          ...(decision === 'rejected' ? { status: 'cancelled' } : {}),
+          ...(decision === 'rejected' ? { status: 'cancelled', paymentStatus: refunded > 0 ? 'refunded' : order.paymentStatus } : {}),
           updatedAt: new Date(),
         },
         ...(decision === 'approved'
@@ -204,7 +221,49 @@ export class PharmacyChatService {
       } as any,
     );
 
-    return { orderId, decision, note };
+    // Tell the customer in the channel they will actually read.
+    try {
+      const customer: any = await this.userModel
+        .findById(order.customer)
+        .select('firstName whatsappNumber phone')
+        .lean()
+        .exec();
+      const phone = customer?.whatsappNumber || customer?.phone;
+      if (phone) {
+        await this.notificationsService.sendWhatsApp(
+          phone,
+          decision === 'approved'
+            ? [
+                `Hi ${customer?.firstName || 'there'}, Erranders Bot here 🤖`,
+                '',
+                `A pharmacist has reviewed your prescription for order #${order.orderNumber}. It is approved and your order is being prepared.`,
+              ].join('\n')
+            : [
+                `Hi ${customer?.firstName || 'there'}, Erranders Bot here 🤖`,
+                '',
+                `A pharmacist could not accept the prescription for order #${order.orderNumber}.`,
+                note ? `Reason: ${note}` : '',
+                refunded > 0 ? `₦${refunded.toLocaleString()} has been refunded to your wallet.` : '',
+                '',
+                'You can upload a valid prescription and try again.',
+              ].filter(Boolean).join('\n'),
+          { isPriority: true },
+        );
+      }
+    } catch (e: any) {
+      this.logger.warn(`Prescription decision WhatsApp failed for #${order.orderNumber}: ${e.message}`);
+    }
+
+    if (refunded > 0) {
+      await this.notificationsService.sendNotification(String(order.customer), {
+        title: 'Refund issued',
+        body: `₦${refunded.toLocaleString()} was refunded because the pharmacy could not accept your prescription for #${order.orderNumber}.`,
+        type: 'REFUND_CREDITED',
+        data: { orderId: String(order._id), amount: refunded },
+      }).catch(() => null);
+    }
+
+    return { orderId, decision, note, refunded };
   }
 
   /** Prescription uploads and questions a pharmacist must clear before dispatch. */

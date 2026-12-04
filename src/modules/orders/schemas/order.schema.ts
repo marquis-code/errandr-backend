@@ -321,6 +321,10 @@ export class Order extends Document {
     note?: string;
   };
 
+  /** True when the basket contains cold-chain medicine, so the rider must be equipped for it. */
+  @Prop({ default: false })
+  requiresColdChain: boolean;
+
   /** Total refunded for items that were out of stock after the order was placed. */
   refundedItemsTotal?: number;
 

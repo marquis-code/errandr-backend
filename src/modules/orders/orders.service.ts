@@ -988,6 +988,12 @@ export class OrdersService {
         }
       }
 
+      // Cold-chain stock needs a rider who can keep it cold; record the requirement on the order.
+      const coldChainItems = [...allProducts, ...allMenuItems].filter((p: any) => (p as any).isColdChain === true);
+      if (coldChainItems.length > 0) {
+        (data as any).requiresColdChain = true;
+      }
+
       // Expired stock must not leave the counter, whatever the customer uploaded.
       const expired = allProducts.filter((p: any) => p.expiryDate && new Date(p.expiryDate) < new Date());
       if (expired.length > 0) {
@@ -1495,6 +1501,7 @@ export class OrdersService {
       prescriptionImage: data.prescriptionImage || '',
       prescriptionReference: data.prescriptionReference || '',
       pharmacistReview: data.pharmacistReview || { status: 'not_required' },
+      requiresColdChain: Boolean(data.requiresColdChain),
       status: (data.locationType === LocationType.OUTSIDE_CAMPUS || data.locationType === LocationType.CAMPUS_ENVIRONS)
         ? OrderStatus.NEGOTIATING
         : (paymentVerified || trustedUnpaid)
@@ -1893,6 +1900,16 @@ export class OrdersService {
     });
 
     const guarded = await this.orderModel.findById(orderId).select('orderNumber pharmacistReview').lean();
+    const coldOrder = await this.orderModel.findById(orderId).select('orderNumber requiresColdChain').lean();
+    if (coldOrder && (coldOrder as any).requiresColdChain) {
+      const riderProfile = await this.erranderModel.findOne({ user: new Types.ObjectId(erranderId) }).select('hasColdChainBag').lean();
+      if (!(riderProfile as any)?.hasColdChainBag) {
+        throw new BadRequestException(
+          `Order #${(coldOrder as any).orderNumber} carries cold-chain medicine. Turn on "cold bag" in your profile before accepting it.`,
+        );
+      }
+    }
+
     if (guarded && (guarded as any).pharmacistReview?.status === 'pending') {
       throw new BadRequestException(
         `Order #${(guarded as any).orderNumber} is waiting for a pharmacist to review its prescription. It will appear in the pool once cleared.`,

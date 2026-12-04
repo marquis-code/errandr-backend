@@ -4,6 +4,7 @@ import { PharmacyConversation, PharmacyConversationSchema } from './schemas/phar
 import { PharmacyChatService } from './pharmacy-chat.service';
 import { PharmacyChatController } from './pharmacy-chat.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
+import { WalletsModule } from '../wallets/wallets.module';
 import { Schema } from 'mongoose';
 
 @Module({
@@ -15,6 +16,7 @@ import { Schema } from 'mongoose';
       { name: 'User', schema: new Schema({}, { strict: false, collection: 'users' }) },
     ]),
     NotificationsModule,
+    WalletsModule,
   ],
   controllers: [PharmacyChatController],
   providers: [PharmacyChatService],
