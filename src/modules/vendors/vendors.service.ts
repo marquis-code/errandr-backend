@@ -244,9 +244,19 @@ export class VendorsService implements OnApplicationBootstrap {
     const { category, isInsideCampus, isStudentBusiness, preOrderOnly, search, sortBy, page = 1, limit = 20 } = query;
     const filter: any = { status: VendorStatus.APPROVED, isVisible: { $ne: false } };
 
-    // Campus tenancy: the vendor's own `institution` is authoritative — never inferred from `school`.
+    /*
+     * Campus tenancy: the vendor's own `institution` is authoritative — never inferred from `school`.
+     *
+     * A vendor onboarded through the signup wizard can arrive with the campus stored as a plain string rather than an
+     * ObjectId (it is copied straight from the form payload). Comparing it against an ObjectId silently hides that store
+     * from its own campus, which is why a brand new pharmacy appeared nowhere while the API returned it by search.
+     */
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    if (institution) {
+      const id = String(institution);
+      const objectId = Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : null;
+      filter.institution = objectId ? { $in: [objectId, id] } : id;
+    }
 
     if (category) filter.category = category;
     if (isInsideCampus !== undefined) filter.isInsideCampus = isInsideCampus;
@@ -507,6 +517,11 @@ export class VendorsService implements OnApplicationBootstrap {
       if (!wasPharmacy || (licenceChanged && vendor.status === 'approved')) {
         (data as any).status = 'pending';
       }
+    }
+
+    // Store the campus as an ObjectId even when the form posts it as a string.
+    if ((data as any).institution && Types.ObjectId.isValid(String((data as any).institution))) {
+      (data as any).institution = new Types.ObjectId(String((data as any).institution));
     }
 
     await this.vendorModel.updateOne({ _id: vendor._id }, { $set: data }, { runValidators: false });
