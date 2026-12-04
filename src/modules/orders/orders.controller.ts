@@ -16,6 +16,14 @@ export class OrdersController {
 
   constructor(private readonly ordersService: OrdersService) {}
 
+  @Post('preflight')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Check an order before paying: pharmacy rules, age gates, expired stock' })
+  preflight(@CurrentUser() user: User, @Body() body: any) {
+    return this.ordersService.preflight((user._id as unknown) as string, body);
+  }
+
   @Post()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

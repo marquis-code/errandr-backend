@@ -695,6 +695,107 @@ export class OrdersService {
     return this.create(customerId, payload);
   }
 
+  /**
+   * Everything that can stop a pharmacy order, answered before the order is placed.
+   *
+   * The checkout calls this before payment, so a 28+ medicine is refused while the person is still looking at their basket,
+   * with the sentence the backend would have thrown — instead of after Pay, when all they saw was "Failed to create order".
+   *
+   * Keep this in step with the gate inside create(); both read the same product fields.
+   */
+  async evaluatePharmacyGate(
+    customerId: string,
+    data: any,
+    products: any[],
+  ): Promise<{
+    issues: Array<{ code: string; message: string; productId?: string }>;
+    requiresRx: boolean;
+    requiresColdChain: boolean;
+  }> {
+    const issues: Array<{ code: string; message: string; productId?: string }> = [];
+    const rxItems = products.filter(
+      (p: any) => p.requiresPrescription === true || p.prescriptionType === 'pom' || p.prescriptionType === 'controlled',
+    );
+    const coldChainItems = products.filter((p: any) => p.isColdChain === true);
+
+    const hasPrescription =
+      Boolean(data?.prescriptionReference) ||
+      Boolean(data?.prescriptionImage) ||
+      Boolean((data?.prescriptionImages || []).length);
+
+    if (rxItems.length > 0 && !hasPrescription) {
+      issues.push({
+        code: 'prescription_required',
+        productId: String(rxItems[0]._id),
+        message: `${rxItems[0].name} needs a prescription. Upload a photo of it, or ask the pharmacy to review it in chat, before placing this order.`,
+      });
+    }
+
+    const controlled = rxItems.filter((p: any) => p.prescriptionType === 'controlled');
+    if (controlled.length > 0 && !data?.recipientIdNumber) {
+      issues.push({
+        code: 'recipient_id_required',
+        productId: String(controlled[0]._id),
+        message: `${controlled[0].name} requires ID on handover. Add the recipient's ID number so the rider can verify who receives it.`,
+      });
+    }
+
+    const ageGated = products.filter((p: any) => Number(p.minimumAge) > 0);
+    if (ageGated.length > 0) {
+      const customer = await this.userModel.findById(customerId).select('dateOfBirth').lean().exec();
+      const dob = (customer as any)?.dateOfBirth;
+      if (!dob) {
+        issues.push({
+          code: 'date_of_birth_missing',
+          productId: String(ageGated[0]._id),
+          message: `${ageGated[0].name} is age restricted. Add your date of birth to your profile so we can confirm you are old enough.`,
+        });
+      } else {
+        const age = Math.floor((Date.now() - new Date(dob).getTime()) / (365.25 * 24 * 60 * 60 * 1000));
+        if (age < Number(ageGated[0].minimumAge)) {
+          issues.push({
+            code: 'age_restricted',
+            productId: String(ageGated[0]._id),
+            message: `${ageGated[0].name} can only be sold to customers aged ${ageGated[0].minimumAge} or over.`,
+          });
+        }
+      }
+    }
+
+    const expired = products.filter((p: any) => p.expiryDate && new Date(p.expiryDate) < new Date());
+    if (expired.length > 0) {
+      issues.push({
+        code: 'expired_stock',
+        productId: String(expired[0]._id),
+        message: `${expired[0].name} has passed its expiry date and cannot be dispensed. The pharmacy has been notified.`,
+      });
+    }
+
+    return { issues, requiresRx: rxItems.length > 0, requiresColdChain: coldChainItems.length > 0 };
+  }
+
+  /** The product ids a checkout payload refers to, in either the packs or items shape. */
+  private productIdsFrom(data: any): string[] {
+    const ids = new Set<string>();
+    const push = (value: any) => {
+      const id = value?.toString?.();
+      if (id) ids.add(id);
+    };
+    (data?.items || []).forEach((item: any) => push(item.product || item.productId));
+    (data?.packs || []).forEach((pack: any) => (pack.items || []).forEach((item: any) => push(item.product || item.productId)));
+    return [...ids];
+  }
+
+  /** Called by the checkout before payment: does this basket pass every rule? */
+  async preflight(customerId: string, data: any) {
+    const ids = this.productIdsFrom(data);
+    if (ids.length === 0) return { ok: true, issues: [] };
+
+    const products = await this.productModel.find({ _id: { $in: ids } }).lean();
+    const gate = await this.evaluatePharmacyGate(customerId, data, products);
+    return { ok: gate.issues.length === 0, issues: gate.issues };
+  }
+
   async create(
     customerId: string,
     data: any,
