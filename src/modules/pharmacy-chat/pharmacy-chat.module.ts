@@ -5,6 +5,7 @@ import { PharmacyChatService } from './pharmacy-chat.service';
 import { PharmacyChatController } from './pharmacy-chat.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { WalletsModule } from '../wallets/wallets.module';
+import { RealtimeModule } from '../realtime/realtime.module';
 import { Schema } from 'mongoose';
 
 @Module({
@@ -17,6 +18,7 @@ import { Schema } from 'mongoose';
     ]),
     NotificationsModule,
     WalletsModule,
+    RealtimeModule,
   ],
   controllers: [PharmacyChatController],
   providers: [PharmacyChatService],

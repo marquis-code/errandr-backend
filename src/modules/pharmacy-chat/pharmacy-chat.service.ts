@@ -4,6 +4,7 @@ import { Model, Types } from 'mongoose';
 import { NotificationsService } from '../notifications/notifications.service';
 import { WalletsService } from '../wallets/wallets.service';
 import { PharmacyConversation, PharmacyConversationDocument } from './schemas/pharmacy-conversation.schema';
+import { RealtimeService } from '../realtime/realtime.service';
 
 @Injectable()
 export class PharmacyChatService {
@@ -17,6 +18,7 @@ export class PharmacyChatService {
     @InjectModel('User') private readonly userModel: Model<any>,
     private readonly notificationsService: NotificationsService,
     private readonly walletsService: WalletsService,
+    private readonly realtime: RealtimeService,
   ) {}
 
   /** A customer starts a thread. The pharmacy is told immediately, by WhatsApp. */
@@ -55,6 +57,15 @@ export class PharmacyChatService {
     });
 
     await this.notifyPharmacy(vendor, conversation, body, customer);
+
+    this.realtime.emitToUser(String((vendor as any)?.owner || ''), 'pharmacy:thread', {
+      conversationId: String(conversation._id),
+      customerId: String(customerId),
+      subject: conversation.subject,
+      message: body,
+      createdAt: (conversation as any).createdAt || new Date(),
+    });
+
     return conversation;
   }
 
@@ -186,6 +197,31 @@ export class PharmacyChatService {
     conversation.status = isPharmacist ? 'answered' : 'open';
     conversation.lastMessageAt = new Date();
     await conversation.save();
+
+    /*
+     * Push the new message to whoever is not the sender.
+     *
+     * The HTTP response already carries it for the sender, so this is the other end of the conversation — the pharmacist watching
+     * their dashboard, or the student with the thread open. Rooms are per user, so it lands wherever they are in the app.
+     */
+    const vendorForNotify = await this.vendorModel.findById(conversation.vendor).select('owner').lean().exec();
+    const vendorOwnerId = String((vendorForNotify as any)?.owner || '');
+    const customerId = String(conversation.customer);
+    const payload = {
+      conversationId: String(conversation._id),
+      vendorId: String(conversation.vendor),
+      customerId,
+      subject: conversation.subject,
+      status: conversation.status,
+      message: conversation.messages[conversation.messages.length - 1],
+      messages: conversation.messages,
+      at: new Date().toISOString(),
+    };
+    this.realtime.emitToUsers(
+      isPharmacist ? [customerId] : [vendorOwnerId],
+      'pharmacy:message',
+      payload,
+    );
 
     if (!isPharmacist) {
       const vendor = await this.vendorModel.findById(conversation.vendor).lean().exec();
