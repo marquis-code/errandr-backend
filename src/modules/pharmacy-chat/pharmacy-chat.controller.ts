@@ -14,7 +14,7 @@ export class PharmacyChatController {
   @ApiOperation({ summary: 'Ask a pharmacist about a medicine' })
   start(
     @Req() req: any,
-    @Body() body: { vendorId: string; productId?: string; orderId?: string; message: string },
+    @Body() body: { vendorId: string; productId?: string; orderId?: string; message: string; attachments?: any[] },
   ) {
     return this.service.start(req.user._id.toString(), body);
   }
@@ -67,7 +67,7 @@ export class PharmacyChatController {
 
   @Post(':id/messages')
   @ApiOperation({ summary: 'Reply in a pharmacy conversation' })
-  reply(@Req() req: any, @Param('id') id: string, @Body() body: { message: string }) {
-    return this.service.reply(req.user._id.toString(), req.user.role, id, body.message);
+  reply(@Req() req: any, @Param('id') id: string, @Body() body: { message: string; attachments?: any[] }) {
+    return this.service.reply(req.user._id.toString(), req.user.role, id, body.message, body.attachments);
   }
 }

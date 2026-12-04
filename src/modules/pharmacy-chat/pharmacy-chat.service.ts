@@ -22,10 +22,11 @@ export class PharmacyChatService {
   ) {}
 
   /** A customer starts a thread. The pharmacy is told immediately, by WhatsApp. */
-  async start(customerId: string, dto: { vendorId: string; productId?: string; message: string; orderId?: string }) {
+  async start(customerId: string, dto: { vendorId: string; productId?: string; message: string; orderId?: string; attachments?: any[] }) {
     if (!dto?.vendorId) throw new BadRequestException('A pharmacy is required');
     const body = String(dto.message || '').trim();
-    if (body.length < 5) throw new BadRequestException('Please describe your question');
+    const attachments = this.cleanAttachments(dto.attachments);
+    if (body.length < 5 && attachments.length === 0) throw new BadRequestException('Please describe your question');
 
     const vendor = await this.vendorModel.findById(dto.vendorId).lean().exec();
     if (!vendor) throw new NotFoundException('Pharmacy not found');
@@ -50,7 +51,8 @@ export class PharmacyChatService {
         {
           sender: 'customer',
           senderName: `${(customer as any)?.firstName || 'Customer'} ${(customer as any)?.lastName || ''}`.trim(),
-          body,
+          body: body || 'Photo',
+          attachments,
           at: new Date(),
         },
       ],
@@ -69,6 +71,19 @@ export class PharmacyChatService {
     return conversation;
   }
 
+  /** Only http(s) links written by our own uploader; anything else is dropped rather than trusted. */
+  private cleanAttachments(input?: any[]): Array<{ url: string; type: 'image' | 'file'; name?: string }> {
+    if (!Array.isArray(input)) return [];
+    return input
+      .filter((a) => a && typeof a.url === 'string' && /^https?:\/\//i.test(a.url))
+      .slice(0, 5)
+      .map((a) => ({
+        url: a.url,
+        type: a.type === 'file' ? 'file' : 'image',
+        name: typeof a.name === 'string' ? a.name.slice(0, 80) : '',
+      }));
+  }
+
   /** The number a pharmacist will actually see: the store's, or the owner's account if the store has none. */
   private async pharmacyPhone(vendor: any): Promise<string> {
     if (vendor?.phone) return String(vendor.phone);
@@ -81,6 +96,8 @@ export class PharmacyChatService {
 
   private async notifyPharmacy(vendor: any, conversation: any, question: string, customer: any): Promise<void> {
     try {
+      const lastMessage: any = conversation?.messages?.[conversation.messages.length - 1];
+      const attachmentsNote = lastMessage?.attachments?.length ? `📎 ${lastMessage.attachments.length} attachment(s) — open the dashboard to view.` : '';
       const phone = await this.pharmacyPhone(vendor);
       if (!phone) {
         this.logger.warn(`Pharmacy ${vendor?._id} has no phone number; the question is only visible in the dashboard.`);
@@ -96,6 +113,7 @@ export class PharmacyChatService {
         `About: ${conversation.subject}`,
         '',
         `"${question.slice(0, 300)}"`,
+        attachmentsNote,
         '',
         'Reply in your vendor dashboard — this thread is linked to the medicine they are looking at.',
       ].join('\n');
@@ -227,9 +245,10 @@ export class PharmacyChatService {
       .exec();
   }
 
-  async reply(userId: string, role: string, conversationId: string, body: string) {
+  async reply(userId: string, role: string, conversationId: string, body: string, rawAttachments?: any[]) {
     const text = String(body || '').trim();
-    if (!text) throw new BadRequestException('Message cannot be empty');
+    const attachments = this.cleanAttachments(rawAttachments);
+    if (!text && attachments.length === 0) throw new BadRequestException('Message cannot be empty');
 
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) throw new NotFoundException('Conversation not found');
@@ -250,7 +269,8 @@ export class PharmacyChatService {
 
     conversation.messages.push({
       sender: isPharmacist ? 'pharmacist' : 'customer',
-      body: text,
+      body: text || 'Photo',
+      attachments,
       at: new Date(),
       senderName: isPharmacist ? 'Pharmacist' : 'Customer',
     } as any);

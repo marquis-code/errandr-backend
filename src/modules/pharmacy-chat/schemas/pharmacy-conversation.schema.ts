@@ -35,6 +35,20 @@ export class PharmacyConversation {
         sender: { type: String, enum: ['customer', 'pharmacist', 'bot'], required: true },
         senderName: { type: String, default: '' },
         body: { type: String, required: true },
+        /*
+         * Photos of a rash, the box, the prescription, a screenshot of a dosage. A clinical conversation over text alone asks the
+         * pharmacist to guess, and the customer to describe a blister in words.
+         */
+        attachments: {
+          type: [
+            {
+              url: { type: String, required: true },
+              type: { type: String, enum: ['image', 'file'], default: 'image' },
+              name: { type: String, default: '' },
+            },
+          ],
+          default: [],
+        },
         at: { type: Date, default: Date.now },
       },
     ],
