@@ -20,9 +20,15 @@ export class PharmacyChatController {
   }
 
   @Get('mine')
-  @ApiOperation({ summary: 'My questions to pharmacies' })
+  @ApiOperation({ summary: 'My questions to pharmacies, with unread counts' })
   mine(@Req() req: any) {
-    return this.service.listForCustomer(req.user._id.toString());
+    return this.service.listForCustomerWithUnread(req.user._id.toString());
+  }
+
+  @Post(':id/read')
+  @ApiOperation({ summary: 'Mark a pharmacy conversation read' })
+  markRead(@Req() req: any, @Param('id') id: string) {
+    return this.service.markRead(req.user._id.toString(), req.user.role, id);
   }
 
   @Get('vendor')

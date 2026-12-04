@@ -50,6 +50,13 @@ export class PharmacyConversation {
 
   @Prop({ type: Date, default: null })
   lastMessageAt?: Date;
+
+  /** When each side last opened the thread. Unread is counted from these, not from a boolean. */
+  @Prop({ type: Date, default: null })
+  customerReadAt?: Date;
+
+  @Prop({ type: Date, default: null })
+  vendorReadAt?: Date;
 }
 
 export const PharmacyConversationSchema = SchemaFactory.createForClass(PharmacyConversation);

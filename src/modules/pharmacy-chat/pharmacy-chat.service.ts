@@ -58,10 +58,23 @@ export class PharmacyChatService {
     return conversation;
   }
 
+  /** The number a pharmacist will actually see: the store's, or the owner's account if the store has none. */
+  private async pharmacyPhone(vendor: any): Promise<string> {
+    if (vendor?.phone) return String(vendor.phone);
+    if (vendor?.owner) {
+      const owner = await this.userModel.findById(vendor.owner).select('phone whatsappNumber').lean().exec();
+      return String((owner as any)?.whatsappNumber || (owner as any)?.phone || '');
+    }
+    return '';
+  }
+
   private async notifyPharmacy(vendor: any, conversation: any, question: string, customer: any): Promise<void> {
     try {
-      const phone = vendor.phone || '';
-      if (!phone) return;
+      const phone = await this.pharmacyPhone(vendor);
+      if (!phone) {
+        this.logger.warn(`Pharmacy ${vendor?._id} has no phone number; the question is only visible in the dashboard.`);
+        return;
+      }
 
       const text = [
         '🤖 *Erranders Bot*',
@@ -89,6 +102,46 @@ export class PharmacyChatService {
       .limit(50)
       .lean()
       .exec();
+  }
+
+  /** How many pharmacist replies a customer has not opened, per thread. */
+  private unreadForCustomer(conversation: any): number {
+    const since = conversation?.customerReadAt ? new Date(conversation.customerReadAt).getTime() : 0;
+    return (conversation?.messages || []).filter(
+      (m: any) => m.sender === 'pharmacist' && new Date(m.at || 0).getTime() > since,
+    ).length;
+  }
+
+  /** Threads with the numbers the app needs to badge them without opening every one. */
+  async listForCustomerWithUnread(customerId: string) {
+    const conversations = await this.listForCustomer(customerId);
+    const withCounts = conversations.map((c: any) => ({ ...c, unread: this.unreadForCustomer(c) }));
+    return {
+      total: withCounts.length,
+      unread: withCounts.reduce((sum: number, c: any) => sum + c.unread, 0),
+      conversations: withCounts,
+    };
+  }
+
+  /** Marks a thread read for whichever side is looking at it. */
+  async markRead(userId: string, role: string, conversationId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) throw new NotFoundException('Conversation not found');
+
+    const isPharmacist = ['vendor', 'admin', 'super_admin'].includes(String(role).toLowerCase());
+    if (isPharmacist) {
+      const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(userId) }).select('_id').lean().exec();
+      if (!vendor || String((vendor as any)._id) !== String(conversation.vendor)) {
+        throw new ForbiddenException('This conversation belongs to another store');
+      }
+      conversation.vendorReadAt = new Date();
+    } else {
+      if (String(conversation.customer) !== String(userId)) throw new ForbiddenException('This conversation is not yours');
+      conversation.customerReadAt = new Date();
+    }
+
+    await conversation.save();
+    return { ok: true };
   }
 
   async listForVendor(ownerId: string, status?: string) {
@@ -134,10 +187,26 @@ export class PharmacyChatService {
     conversation.lastMessageAt = new Date();
     await conversation.save();
 
+    if (!isPharmacist) {
+      const vendor = await this.vendorModel.findById(conversation.vendor).lean().exec();
+      if (vendor) await this.notifyPharmacy(vendor, conversation, text, { firstName: 'Customer' });
+    }
+
     // Tell the other side it has an answer, so a question is never left sitting.
     if (isPharmacist) {
-      const customer = await this.userModel.findById(conversation.customer).select('phone').lean().exec();
-      const phone = (customer as any)?.phone;
+      const customer = await this.userModel.findById(conversation.customer).select('phone whatsappNumber').lean().exec();
+      const phone = (customer as any)?.whatsappNumber || (customer as any)?.phone;
+
+      // In-app first: the bell is what the app can show without a push service, and it survives the message.
+      await this.notificationsService
+        .sendNotification(String(conversation.customer), {
+          title: 'A pharmacist replied',
+          message: text.slice(0, 160),
+          type: 'pharmacy_chat',
+          data: { conversationId: String(conversation._id), vendorId: String(conversation.vendor) },
+        } as any)
+        .catch((e: any) => this.logger.warn(`In-app reply notice failed: ${e?.message || e}`));
+
       if (phone) {
         await this.notificationsService
           .sendWhatsApp(phone, `🤖 *Erranders Bot*\n\nA pharmacist has replied to your question.\n\n"${text.slice(0, 300)}"\n\nOpen the app to see the full answer.`)
