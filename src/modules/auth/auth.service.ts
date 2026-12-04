@@ -139,11 +139,24 @@ export class AuthService {
       throw new UnauthorizedException('Account has been deactivated or deleted');
     }
 
-    const isPasswordValid = await bcrypt.compare(loginDto.password, user.password);
+    /*
+     * Accounts created through Google have no password hash. bcrypt.compare() throws on an undefined hash, which turned
+     * a simple "sign in with Google instead" into a 500 for the account that happens to be the admin.
+     */
+    if (!user.password) {
+      throw new UnauthorizedException('This account signs in with Google. Use Continue with Google, or set a password.');
+    }
+
+    let isPasswordValid = false;
+    try {
+      isPasswordValid = await bcrypt.compare(loginDto.password, user.password);
+    } catch {
+      isPasswordValid = false;
+    }
+
     if (!isPasswordValid) {
-      console.error('Password mismatch for user:', user.email);
-      console.error('Provided password:', loginDto.password);
-      console.error('Hash in DB:', user.password);
+      // Never log the supplied password or the stored hash: logs are shipped and read by more people than the database.
+      this.logger.warn(`Failed password attempt for ${user.email}`);
       throw new UnauthorizedException('Invalid credentials');
     }
 
