@@ -1280,6 +1280,19 @@ export class OrdersService {
       }
     }
 
+    /*
+     * A pharmacy sells sealed manufacturer packs. There is no container to charge for, and the fee was being added from the
+     * vendor's default packaging value — the admin then showed "Food Pack / Container Packaging ₦300" against a medicine order,
+     * so the customer paid ₦300 more than the store and the rider were told about.
+     */
+    const vendorIsPharmacy =
+      String((vendor as any).category || '').toLowerCase() === 'pharmacy' ||
+      String((vendor as any).vendorType || '').toLowerCase() === 'pharmacy';
+    if (vendorIsPharmacy) {
+      packagingFee = 0;
+      selectedPackData = null;
+    }
+
     // Fetch custom errand settings to get commission flat fee for delivery
     const errandSetting = await this.settingModel.findOne({ key: 'custom_errand' }).exec();
     // Standard marketplace delivery takes a commission flat fee from the delivery fee.
