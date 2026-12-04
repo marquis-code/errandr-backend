@@ -106,6 +106,62 @@ export class PharmacyChatService {
     }
   }
 
+  /**
+   * A pharmacist ends a thread the customer has stopped answering.
+   *
+   * Closing is not deleting: the transcript stays as the record of what was asked and advised, but neither side can append to it.
+   * The customer's app is told immediately, so the composer disappears instead of letting them type into a wall.
+   */
+  async close(userId: string, role: string, conversationId: string, note?: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) throw new NotFoundException('Conversation not found');
+
+    const isPharmacist = ['vendor', 'admin', 'super_admin'].includes(String(role).toLowerCase());
+    if (isPharmacist) {
+      const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(userId) }).select('_id').lean().exec();
+      if (!vendor || String((vendor as any)._id) !== String(conversation.vendor)) {
+        throw new ForbiddenException('This conversation belongs to another store');
+      }
+    } else if (String(conversation.customer) !== String(userId)) {
+      throw new ForbiddenException('This conversation is not yours');
+    }
+
+    if (conversation.status === 'closed') {
+      return { ok: true, status: 'closed', alreadyClosed: true };
+    }
+
+    conversation.status = 'closed';
+    conversation.messages.push({
+      sender: 'bot',
+      senderName: 'Errander',
+      body: note?.trim()
+        ? `Conversation closed by the pharmacist: ${note.trim()}`
+        : 'Conversation closed by the pharmacist. If you still need help, start a new question.',
+      at: new Date(),
+    } as any);
+    conversation.lastMessageAt = new Date();
+    await conversation.save();
+
+    const vendorForNotify = await this.vendorModel.findById(conversation.vendor).select('owner').lean().exec();
+    const payload = {
+      conversationId: String(conversation._id),
+      vendorId: String(conversation.vendor),
+      status: 'closed',
+      message: conversation.messages[conversation.messages.length - 1],
+      closedBy: isPharmacist ? 'pharmacist' : 'customer',
+      at: new Date().toISOString(),
+    };
+
+    this.realtime.emitToUsers(
+      [String(conversation.customer), String((vendorForNotify as any)?.owner || '')],
+      'pharmacy:closed',
+      payload,
+    );
+    this.realtime.emitToUser(String((vendorForNotify as any)?.owner || ''), 'pharmacy:thread', payload);
+
+    return { ok: true, status: 'closed' };
+  }
+
   async listForCustomer(customerId: string) {
     return this.conversationModel
       .find({ customer: new Types.ObjectId(customerId) })
@@ -177,6 +233,10 @@ export class PharmacyChatService {
 
     const conversation = await this.conversationModel.findById(conversationId);
     if (!conversation) throw new NotFoundException('Conversation not found');
+
+    if (conversation.status === 'closed') {
+      throw new BadRequestException('This conversation was closed by the pharmacist. Start a new question if you still need help.');
+    }
 
     const isPharmacist = ['vendor', 'admin', 'super_admin'].includes(String(role).toLowerCase());
 

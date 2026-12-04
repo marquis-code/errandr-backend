@@ -59,6 +59,12 @@ export class PharmacyChatController {
     return this.service.reviewPrescription(req.user._id.toString(), orderId, body.decision, body.note || '');
   }
 
+  @Post(':id/close')
+  @ApiOperation({ summary: 'Close a conversation (pharmacist, or the customer)' })
+  close(@Req() req: any, @Param('id') id: string, @Body() body: { note?: string }) {
+    return this.service.close(req.user._id.toString(), req.user.role, id, body?.note);
+  }
+
   @Post(':id/messages')
   @ApiOperation({ summary: 'Reply in a pharmacy conversation' })
   reply(@Req() req: any, @Param('id') id: string, @Body() body: { message: string }) {
