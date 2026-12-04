@@ -1892,6 +1892,13 @@ export class OrdersService {
       user: new Types.ObjectId(erranderId),
     });
 
+    const guarded = await this.orderModel.findById(orderId).select('orderNumber pharmacistReview').lean();
+    if (guarded && (guarded as any).pharmacistReview?.status === 'pending') {
+      throw new BadRequestException(
+        `Order #${(guarded as any).orderNumber} is waiting for a pharmacist to review its prescription. It will appear in the pool once cleared.`,
+      );
+    }
+
     if (!errander) {
       errander = await this.erranderModel.create({
         user: new Types.ObjectId(erranderId),
@@ -2767,6 +2774,11 @@ export class OrdersService {
   async getAvailableOrders(req?: any) {
     const noErranderFilter = { $in: [null, undefined] };
     const filter: any = {
+      /*
+       * A prescription order that a pharmacist has not cleared must not appear in the pool: a rider who claims it would be
+       * collecting medicine nobody has verified. It vanishes here the moment it is created and reappears on approval.
+       */
+      'pharmacistReview.status': { $ne: 'pending' },
       $or: [
         {
           status: { $in: [OrderStatus.CONFIRMED, OrderStatus.PREPARING, OrderStatus.READY_FOR_PICKUP, OrderStatus.NEGOTIATING] },
