@@ -198,10 +198,12 @@ export class VendorsService implements OnApplicationBootstrap {
           ? BusinessType.SERVICE_PROVIDER
           : BusinessType.PHYSICAL_PRODUCT;
 
+    // A pharmacy keeps its own type; without this it was coerced into a restaurant on signup.
     const vendorType =
       rawVendorType === VendorType.MINI_MART ||
       rawVendorType === VendorType.RESTAURANT ||
-      rawVendorType === VendorType.SINGLE_CATEGORY
+      rawVendorType === VendorType.SINGLE_CATEGORY ||
+      rawVendorType === VendorType.PHARMACY
         ? (rawVendorType as VendorType)
         : offersService
           ? VendorType.SINGLE_CATEGORY
@@ -468,6 +470,43 @@ export class VendorsService implements OnApplicationBootstrap {
         throw new BadRequestException('bookingPaymentMode must be either commitment or full');
       }
       (data as any).bookingPaymentMode = mode;
+    }
+
+    /*
+     * A pharmacy is a regulated store, not a shop with a different label.
+     *
+     * It cannot be listed without its PCN premises licence and a named superintendent pharmacist, and a change to either
+     * puts it back in the approval queue so a human checks the new paperwork before it sells again.
+     */
+    const requestedType = String((data as any).category || (data as any).vendorType || '').toLowerCase();
+    const isPharmacy = requestedType === 'pharmacy'
+      || String(vendor.category || '').toLowerCase() === 'pharmacy'
+      || String(vendor.vendorType || '').toLowerCase() === 'pharmacy';
+
+    if (isPharmacy) {
+      const licence = (data as any).pharmacyLicence ?? (vendor as any).pharmacyLicence ?? {};
+      const licenceNumber = String(licence.pcnPremisesLicence || '').trim();
+      const superintendent = String(licence.superintendentPharmacist || '').trim();
+
+      if (!licenceNumber || !superintendent) {
+        throw new BadRequestException(
+          'A pharmacy needs its PCN premises licence number and superintendent pharmacist before it can be listed.',
+        );
+      }
+
+      (data as any).category = 'pharmacy';
+      (data as any).vendorType = 'pharmacy';
+      (data as any).businessType = 'physical_product';
+
+      const previous = (vendor as any).pharmacyLicence || {};
+      const licenceChanged =
+        String(previous.pcnPremisesLicence || '') !== licenceNumber ||
+        String(previous.superintendentPharmacist || '') !== superintendent;
+      const wasPharmacy = String(vendor.category || '').toLowerCase() === 'pharmacy';
+
+      if (!wasPharmacy || (licenceChanged && vendor.status === 'approved')) {
+        (data as any).status = 'pending';
+      }
     }
 
     await this.vendorModel.updateOne({ _id: vendor._id }, { $set: data }, { runValidators: false });
