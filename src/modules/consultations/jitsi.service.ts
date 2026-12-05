@@ -47,7 +47,7 @@ export class JitsiService {
           aud: 'jitsi',
           iss: 'chat',
           sub: this.appId,
-          room,
+          room: '*',
           exp: Math.floor(Date.now() / 1000) + 2 * 60 * 60,
           context: {
             user: {
@@ -63,6 +63,7 @@ export class JitsiService {
         { algorithm: 'RS256', header: { kid: this.apiKey } as any },
       );
 
+      // JaaS rooms live under the app: https://8x8.vc/<appId>/<room>. The token is scoped to the tenant and carries the user's role.
       return `https://8x8.vc/${this.appId}/${room}?jwt=${token}`;
     } catch (error: any) {
       this.logger.warn(`Could not sign a Jitsi token: ${error?.message || error}`);
