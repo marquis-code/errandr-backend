@@ -3279,6 +3279,7 @@ export class OrdersService {
     orderId: string,
     adjustments: Array<{ index?: number; name?: string; quantity?: number }>,
     actorId?: string,
+    refundOverride?: number,
   ): Promise<any> {
     const order: any = await this.orderModel.findById(orderId).populate('vendor', 'storeName owner').exec();
     if (!order) throw new NotFoundException('Order not found');
@@ -3331,18 +3332,24 @@ export class OrdersService {
     const vendorRatio = subtotalBefore > 0 ? vendorShareBefore / subtotalBefore : 1;
     const removedVendorShare = Math.min(vendorShareBefore, Math.round(removedValue * vendorRatio));
 
+    /*
+     * The customer is refunded what they were charged for those lines. That is normally the line prices, but an operator who has the receipt in front of them can
+     * state the figure — the customer's money is the part that must be exactly right.
+     */
+    const refundValue = refundOverride && refundOverride > 0 ? Math.round(refundOverride) : removedValue;
+
     const subtotalAfter = Math.max(0, subtotalBefore - removedValue);
     order.subtotal = subtotalAfter;
-    order.total = Math.max(0, (Number(order.total) || 0) - removedValue);
+    order.total = Math.max(0, (Number(order.total) || 0) - refundValue);
     order.vendorShare = Math.max(0, vendorShareBefore - removedVendorShare);
     order.unavailableAdjustments = [
       ...(order.unavailableAdjustments || []),
-      { at: new Date(), items: removed, refunded: removedValue, vendorReduction: removedVendorShare, by: actorId || 'system' },
+      { at: new Date(), items: removed, refunded: refundValue, itemValue: removedValue, vendorReduction: removedVendorShare, by: actorId || 'system' },
     ];
     order.statusHistory.push({
       status: order.status,
       timestamp: new Date(),
-      note: `Unavailable items removed: ${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')}. ₦${removedValue.toLocaleString()} refunded.`,
+      note: `Unavailable items removed: ${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')}. ₦${refundValue.toLocaleString()} refunded.`,
     });
 
     // Has the pharmacy already been paid? A credit transaction against this order is the evidence.
@@ -3377,16 +3384,16 @@ export class OrdersService {
 
     // The customer is made whole for what did not arrive, in their wallet.
     const customerId = String((order.customer as any)?._id || order.customer || '');
-    if (customerId && removedValue > 0) {
+    if (customerId && refundValue > 0) {
       await this.walletsService
-        .creditWallet(customerId, removedValue, `Refund — items unavailable on order #${order.orderNumber}`, String(order._id), `unavailable_${order.orderNumber}`)
+        .creditWallet(customerId, refundValue, `Refund — items unavailable on order #${order.orderNumber}`, String(order._id), `unavailable_${order.orderNumber}`)
         .catch((e: any) => this.logger.warn(`Customer refund failed for #${order.orderNumber}: ${e?.message || e}`));
     }
 
     await this.notificationsService
       .sendNotification(customerId, {
         title: 'Some items were unavailable',
-        message: `${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')} could not be supplied. ₦${removedValue.toLocaleString()} has been refunded to your wallet.`,
+        message: `${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')} could not be supplied. ₦${refundValue.toLocaleString()} has been refunded to your wallet.`,
         type: 'order_adjustment',
         data: { orderId: String(order._id) },
       } as any)
@@ -3405,7 +3412,7 @@ export class OrdersService {
 
     return {
       ok: true,
-      refunded: removedValue,
+      refunded: refundValue,
       vendorReduction: removedVendorShare,
       vendorClawedBack: clawedBack,
       subtotal: order.subtotal,
