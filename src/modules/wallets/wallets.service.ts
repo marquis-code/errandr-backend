@@ -177,25 +177,41 @@ export class WalletsService {
       }
     }
     
-    wallet.balance += amount;
-    wallet.totalEarned += amount;
-    await wallet.save();
-    
-    // Sync with User model for profile retrieval
-    await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: amount } });
+    // Atomic increment, then the record, with the same reversal guarantee as a debit.
+    const credited = await this.walletModel.findOneAndUpdate(
+      { _id: wallet._id },
+      { $inc: { balance: amount, totalEarned: amount } },
+      { new: true },
+    );
+    if (!credited) throw new NotFoundException('Wallet not found');
 
-    await this.transactionModel.create({
-      wallet: wallet._id,
-      amount,
-      type: TransactionType.CREDIT,
-      description,
-      order: orderId,
-      reference,
-      status: TransactionStatus.COMPLETED,
-      actionType,
-      actionBy,
-      proofOfTransaction
-    });
+    let userSynced = false;
+    try {
+      await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: amount } });
+      userSynced = true;
+
+      await this.transactionModel.create({
+        wallet: wallet._id,
+        amount,
+        type: TransactionType.CREDIT,
+        description,
+        order: orderId,
+        reference,
+        status: TransactionStatus.COMPLETED,
+        actionType,
+        actionBy,
+        proofOfTransaction,
+      });
+    } catch (error) {
+      await this.walletModel
+        .updateOne({ _id: wallet._id }, { $inc: { balance: -amount, totalEarned: -amount } })
+        .catch(() => undefined);
+      if (userSynced) {
+        await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: -amount } }).catch(() => undefined);
+      }
+      this.logger?.error?.(`Credit reversed for ${userId} after ledger failure: ${(error as any)?.message || error}`);
+      throw error;
+    }
 
     // Send Top-up Email if this is a top-up
     const lowerDesc = description.toLowerCase();
@@ -219,27 +235,49 @@ export class WalletsService {
     actionBy?: string,
     proofOfTransaction?: string,
   ): Promise<void> {
+    /*
+     * One atomic decrement, then the record.
+     *
+     * The balance check and the subtraction were two steps, so two concurrent requests could both pass the check and both subtract. findOneAndUpdate with a
+     * `balance >= amount` filter makes the check and the write the same operation: the second request finds no matching document and is refused.
+     *
+     * If the transaction row then fails, the decrement is reversed. Money never moves without a record, and the balance is never left short because a log
+     * write failed.
+     */
     const wallet = await this.getOrCreateWallet(userId);
-    
-    if (wallet.balance < amount) {
+    const debited = await this.walletModel.findOneAndUpdate(
+      { _id: wallet._id, balance: { $gte: amount } },
+      { $inc: { balance: -amount } },
+      { new: true },
+    );
+
+    if (!debited) {
       throw new BadRequestException('Insufficient balance');
     }
 
-    wallet.balance -= amount;
-    await wallet.save();
+    let userSynced = false;
+    try {
+      await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: -amount } });
+      userSynced = true;
 
-    // Sync with User model for profile retrieval
-    await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: -amount } });
-
-    await this.transactionModel.create({
-      wallet: wallet._id,
-      amount,
-      type: TransactionType.DEBIT,
-      description,
-      actionType,
-      actionBy,
-      proofOfTransaction
-    });
+      await this.transactionModel.create({
+        wallet: wallet._id,
+        amount,
+        type: TransactionType.DEBIT,
+        description,
+        actionType,
+        actionBy,
+        proofOfTransaction,
+      });
+    } catch (error) {
+      // Put the money back before rethrowing: a failed log must not charge the customer.
+      await this.walletModel.updateOne({ _id: wallet._id }, { $inc: { balance: amount } }).catch(() => undefined);
+      if (userSynced) {
+        await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: amount } }).catch(() => undefined);
+      }
+      this.logger?.error?.(`Debit reversed for ${userId} after ledger failure: ${(error as any)?.message || error}`);
+      throw error;
+    }
 
     if (actionType === 'manual') {
       try {
