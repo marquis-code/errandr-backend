@@ -155,6 +155,10 @@ export class Vendor extends Document {
     },
     default: null,
   })
+  /** How a pharmacy buys: the lead time between ordering and delivery, used for reorder suggestions. */
+  @Prop({ type: Number, default: 7 })
+  reorderLeadDays?: number;
+
   pharmacyLicence?: {
     pcnPremisesLicence?: string;
     superintendentPharmacist?: string;

@@ -476,8 +476,63 @@ export class ProductsService {
     delete data._id;
     delete data.vendor;
 
+    const before = await this.productModel.findById(id).lean();
     const product = await this.productModel.findByIdAndUpdate(id, data, { new: true });
     if (!product) throw new NotFoundException('Product not found');
+
+    /*
+     * A vendor changing a count by hand is a stock movement like any other, and the one most likely to explain a later discrepancy. Record it with who and how
+     * much, so the history answers "who changed this to 40".
+     */
+    try {
+      const movements: any[] = [];
+      const beforeUnits = Number((before as any)?.stockUnits);
+      const afterUnits = Number((product as any)?.stockUnits);
+      if (Number.isFinite(beforeUnits) && Number.isFinite(afterUnits) && beforeUnits !== afterUnits) {
+        movements.push({
+          vendor: (product as any).vendor,
+          product: (product as any)._id,
+          productName: (product as any).name,
+          delta: afterUnits - beforeUnits,
+          before: beforeUnits,
+          after: afterUnits,
+          reason: 'manual',
+          actor: 'vendor',
+        });
+      }
+
+      const beforeVariants: any[] = (before as any)?.variants || [];
+      const afterVariants: any[] = (product as any)?.variants || [];
+      afterVariants.forEach((v: any) => {
+        const previous = beforeVariants.find((b: any) => b.label === v.label);
+        const from = previous?.stockUnits === null || previous?.stockUnits === undefined ? null : Number(previous.stockUnits);
+        const to = v.stockUnits === null || v.stockUnits === undefined ? null : Number(v.stockUnits);
+        if (from !== null && to !== null && from !== to) {
+          movements.push({
+            vendor: (product as any).vendor,
+            product: (product as any)._id,
+            productName: (product as any).name,
+            variant: v.label,
+            delta: to - from,
+            before: from,
+            after: to,
+            reason: 'manual',
+            actor: 'vendor',
+          });
+        }
+      });
+
+      if (movements.length) {
+        const now = new Date();
+        await (this.productModel.db as any)
+          .collection('stockmovements')
+          .insertMany(movements.map((m) => ({ ...m, createdAt: now, updatedAt: now })))
+          .catch(() => undefined);
+      }
+    } catch {
+      // The ledger must never block a save.
+    }
+
     return product;
   }
 

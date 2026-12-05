@@ -35,6 +35,102 @@ export class InsightsService {
     return sorted.length % 2 ? sorted[mid] : Math.round((sorted[mid - 1] + sorted[mid]) / 2);
   }
 
+  /** The pharmacy's own lead time; it is the one input the platform cannot guess. */
+  async setLeadTime(ownerId: string, days: number) {
+    const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id').lean().exec();
+    if (!vendor) throw new ForbiddenException('No store linked to this account');
+    const value = Math.max(1, Math.min(60, Number(days) || 7));
+    await this.vendorModel.updateOne({ _id: (vendor as any)._id }, { $set: { reorderLeadDays: value } });
+    return { reorderLeadDays: value };
+  }
+
+  /** Append-only shelf history, newest first. */
+  async stockHistory(ownerId: string, days = 30, productId?: string) {
+    const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id').lean().exec();
+    if (!vendor) throw new ForbiddenException('No store linked to this account');
+
+    const from = new Date(Date.now() - Math.max(1, Math.min(365, days)) * 24 * 60 * 60 * 1000);
+    const filter: any = { vendor: (vendor as any)._id, createdAt: { $gte: from } };
+    if (productId) filter.product = new Types.ObjectId(productId);
+
+    const rows = await (this.orderModel.db as any)
+      .collection('stockmovements')
+      .find(filter)
+      .sort({ createdAt: -1 })
+      .limit(100)
+      .toArray();
+
+    return rows.map((r: any) => ({
+      id: String(r._id),
+      product: r.productName || '',
+      variant: r.variant || '',
+      delta: Number(r.delta) || 0,
+      before: r.before ?? null,
+      after: r.after ?? null,
+      reason: r.reason || 'sale',
+      at: r.createdAt,
+    }));
+  }
+
+  /**
+   * What to buy next.
+   *
+   * Velocity comes from the sale movements already being recorded; lead time is the pharmacy's own figure. The suggestion is velocity × (lead time + three days of
+   * cover) minus what is on the shelf — a starting quantity a buyer can adjust, not an order.
+   */
+  async reorderSuggestions(ownerId: string) {
+    const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id reorderLeadDays').lean().exec();
+    if (!vendor) throw new ForbiddenException('No store linked to this account');
+
+    const leadDays = Math.max(1, Math.min(60, Number((vendor as any).reorderLeadDays) || 7));
+    const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+
+    const [products, movements] = await Promise.all([
+      this.productModel.find({ vendor: (vendor as any)._id }).select('name stockUnits lowStockThreshold variants').lean().exec(),
+      (this.orderModel.db as any)
+        .collection('stockmovements')
+        .find({ vendor: (vendor as any)._id, reason: 'sale', createdAt: { $gte: since } })
+        .project({ product: 1, delta: 1 })
+        .toArray(),
+    ]);
+
+    const soldByProduct = new Map<string, number>();
+    movements.forEach((m: any) => {
+      const key = String(m.product);
+      soldByProduct.set(key, (soldByProduct.get(key) || 0) + Math.abs(Number(m.delta) || 0));
+    });
+
+    return products
+      .map((p: any) => {
+        const sold30 = soldByProduct.get(String(p._id)) || 0;
+        if (sold30 <= 0) return null;
+
+        const perDay = sold30 / 30;
+        const cover = Math.ceil(perDay * (leadDays + 3));
+        const onShelf = p.stockUnits === null || p.stockUnits === undefined ? null : Number(p.stockUnits);
+        if (onShelf === null) return null;
+
+        const suggested = Math.max(0, cover - onShelf);
+        const atRisk = onShelf <= Number(p.lowStockThreshold || 0) || (perDay > 0 && onShelf / perDay <= leadDays);
+
+        if (!atRisk && suggested <= 0) return null;
+
+        return {
+          product: p.name,
+          productId: String(p._id),
+          onShelf,
+          soldLast30: sold30,
+          perDay: Number(perDay.toFixed(2)),
+          leadDays,
+          suggested,
+          reason: onShelf <= Number(p.lowStockThreshold || 0) ? 'below threshold' : `covers ${Math.floor(onShelf / Math.max(perDay, 0.01))} days`,
+        };
+      })
+      .filter(Boolean)
+      .sort((a: any, b: any) => b.suggested - a.suggested)
+      .slice(0, 10);
+  }
+
   async vendorAnalytics(ownerId: string, days = 30) {
     const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id storeName').lean().exec();
     if (!vendor) throw new ForbiddenException('No store linked to this account');
@@ -96,6 +192,21 @@ export class InsightsService {
     const outOfStock = products.filter((p: any) => p.stockUnits !== null && p.stockUnits !== undefined && Number(p.stockUnits) <= 0);
     const lowStock = products.filter((p: any) => Number(p.lowStockThreshold) > 0 && Number(p.stockUnits) >= 0 && Number(p.stockUnits) <= Number(p.lowStockThreshold));
 
+    // Ratings: what customers said, not just how much they spent.
+    const reviewRows = await (this.orderModel.db as any)
+      .collection('vendorreviews')
+      .find({ vendor: vendorId, isActive: { $ne: false }, createdAt: { $gte: from } })
+      .project({ rating: 1 })
+      .toArray();
+    const ratingValues = reviewRows.map((r: any) => Number(r.rating) || 0).filter((n: number) => n > 0);
+    const ratings = {
+      count: ratingValues.length,
+      average: ratingValues.length ? Number((ratingValues.reduce((a: number, b: number) => a + b, 0) / ratingValues.length).toFixed(1)) : null,
+      distribution: [5, 4, 3, 2, 1].map((star) => ({ star, count: ratingValues.filter((r: number) => r === star).length })),
+    };
+
+    const reorder = await this.reorderSuggestions(ownerId).catch(() => []);
+
     const zeroSearches = await this.searchLogModel.aggregate([
       { $match: { results: 0, createdAt: { $gte: from } } },
       { $group: { _id: '$term', count: { $sum: 1 } } },
@@ -129,6 +240,8 @@ export class InsightsService {
         lowStock: lowStock.map((p: any) => ({ name: p.name, left: Number(p.stockUnits) })).slice(0, 10),
         lowStockCount: lowStock.length,
       },
+      ratings,
+      reorder,
       topProducts: [...productTotals.values()].sort((a, b) => b.revenue - a.revenue).slice(0, 8),
       zeroResultSearches: zeroSearches.map((s: any) => ({ term: s._id, count: s.count })),
     };

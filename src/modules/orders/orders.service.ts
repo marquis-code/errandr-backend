@@ -1062,10 +1062,27 @@ export class OrdersService {
           if (available === null || available === undefined) continue; // untracked variant
           if (available < 0) continue; // unlimited
 
-          await this.productModel.updateOne(
+          const movedVariant = await this.productModel.updateOne(
             { _id: pData._id, variants: { $elemMatch: { label: variantLabel, stockUnits: { $gte: soldUnits } } } },
             { $inc: { 'variants.$.stockUnits': -soldUnits } },
           ).catch(() => undefined);
+
+          if (movedVariant?.modifiedCount) {
+            // Append-only: the sale leaves a trail, which is what makes a later discrepancy explainable.
+            await (this.productModel.db as any).collection('stockmovements').insertOne({
+              vendor: pData.vendor,
+              product: pData._id,
+              productName: pData.name,
+              variant: variantLabel,
+              delta: -soldUnits,
+              before: Number(available),
+              after: Number(available) - soldUnits,
+              reason: 'sale',
+              orderId: String((data as any)._id || ''),
+              createdAt: new Date(),
+              updatedAt: new Date(),
+            }).catch(() => undefined);
+          }
           continue;
         }
 
@@ -1101,6 +1118,19 @@ export class OrdersService {
         );
 
         if (updated.modifiedCount) {
+          await (this.productModel.db as any).collection('stockmovements').insertOne({
+            vendor: pData.vendor,
+            product: pData._id,
+            productName: pData.name,
+            delta: -unitsSold,
+            before: knownUnits,
+            after: knownUnits - unitsSold,
+            reason: 'sale',
+            orderId: String((data as any)._id || ''),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }).catch(() => undefined);
+
           // Keep the pack count honest for anything still reading stockQuantity.
           await this.productModel.updateOne(
             { _id: pData._id },

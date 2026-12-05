@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../../common/decorators';
 import { InsightsService } from './insights.service';
@@ -18,8 +18,32 @@ export class InsightsController {
   @Get('vendor')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Revenue, speed, stock and demand for my store' })
+  @ApiOperation({ summary: 'Revenue, speed, stock, ratings and demand for my store' })
   vendor(@Req() req: any, @Query('days') days?: string) {
     return this.service.vendorAnalytics(req.user._id.toString(), Number(days) || 30);
+  }
+
+  @Get('vendor/stock-history')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Every stock movement on my shelf' })
+  stockHistory(@Req() req: any, @Query('days') days?: string, @Query('productId') productId?: string) {
+    return this.service.stockHistory(req.user._id.toString(), Number(days) || 30, productId);
+  }
+
+  @Get('vendor/reorder')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'What to buy next, based on sales velocity' })
+  reorder(@Req() req: any) {
+    return this.service.reorderSuggestions(req.user._id.toString());
+  }
+
+  @Put('vendor/lead-time')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'How many days a supplier takes to deliver' })
+  setLeadTime(@Req() req: any, @Body() body: { days: number }) {
+    return this.service.setLeadTime(req.user._id.toString(), Number(body?.days));
   }
 }
