@@ -231,6 +231,7 @@ export class ProductsController {
   }
 
   @Put(':id/stock')
+  @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'Add or remove stock without editing the product' })
   adjustStock(
