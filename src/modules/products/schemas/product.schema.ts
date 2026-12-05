@@ -119,6 +119,17 @@ export class Product extends Document {
   @Prop({ type: Number, default: null })
   stockUnits?: number | null;
 
+  /**
+   * Warn the pharmacy when the shelf drops to this many units.
+   *
+   * A stockout on a fast mover is invisible until a student asks for it. 0 disables the alert for a product that is not worth watching.
+   */
+  @Prop({ type: Number, default: 0 })
+  lowStockThreshold?: number;
+
+  @Prop({ type: Date, default: null })
+  lowStockNotifiedAt?: Date | null;
+
   /** How many packs have been broken open, for the pharmacist's own count. */
   @Prop({ type: Number, default: 0 })
   packsOpened?: number;

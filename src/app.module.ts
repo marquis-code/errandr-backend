@@ -45,6 +45,7 @@ import { PushCampaignsModule } from './modules/push-campaigns/push-campaigns.mod
 import { ExamModeModule } from './modules/exam-mode/exam-mode.module';
 import { PharmacyChatModule } from './modules/pharmacy-chat/pharmacy-chat.module';
 import { ConsultationsModule } from './modules/consultations/consultations.module';
+import { InsightsModule } from './modules/insights/insights.module';
 import { RealtimeModule } from './modules/realtime/realtime.module';
 import { MarketPoolModule } from './modules/market-pool/market-pool.module';
 import { DepartmentsModule } from './modules/departments/departments.module';
@@ -133,6 +134,7 @@ import { CallsModule } from './modules/calls/calls.module';
     MarketPoolModule,
     PharmacyChatModule,
     ConsultationsModule,
+    InsightsModule,
     RealtimeModule,
   ],
   providers: [

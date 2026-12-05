@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { ProductsService } from './products.service';
 import { ExpiryWatchCron } from './expiry-watch.cron';
+import { LowStockCron } from './low-stock.cron';
 import { ProductsController } from './products.controller';
 import { Product, ProductSchema } from './schemas/product.schema';
 import { ProductCategory, ProductCategorySchema } from './schemas/product-category.schema';
