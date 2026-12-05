@@ -3,6 +3,7 @@ import { MongooseModule } from '@nestjs/mongoose';
 import { ConsultationOffering, ConsultationOfferingSchema } from './schemas/consultation-offering.schema';
 import { ConsultationsService } from './consultations.service';
 import { ConsultationsRefundCron } from './consultations-refund.cron';
+import { JitsiService } from './jitsi.service';
 import { ConsultationsController } from './consultations.controller';
 import { ConsultationsPublicController } from './consultations.public.controller';
 import { WalletsModule } from '../wallets/wallets.module';
@@ -29,7 +30,7 @@ import { Schema } from 'mongoose';
     PaymentsModule,
   ],
   controllers: [ConsultationsController, ConsultationsPublicController],
-  providers: [ConsultationsService, ConsultationsRefundCron],
+  providers: [ConsultationsService, ConsultationsRefundCron, JitsiService],
   exports: [ConsultationsService],
 })
 export class ConsultationsModule {}

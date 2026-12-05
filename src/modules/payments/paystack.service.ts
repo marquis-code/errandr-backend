@@ -160,6 +160,32 @@ export class PaystackService {
    * Create a transfer recipient
    * POST https://api.paystack.co/transferrecipient
    */
+  /**
+   * Refund a card charge in full or in part.
+   *
+   * Used when a paid consultation is never delivered: the money should return to the card it came from, not become store credit the customer did not ask for.
+   */
+  async refundTransaction(reference: string, amountKobo?: number) {
+    try {
+      const payload: any = { transaction: reference };
+      if (amountKobo !== undefined) payload.amount = Math.round(amountKobo);
+
+      const response = await axios.post(`${this.baseUrl}/refund`, payload, {
+        headers: {
+          Authorization: `Bearer ${this.secretKey}`,
+          'Content-Type': 'application/json',
+        },
+        httpsAgent: this.httpsAgent,
+      } as any);
+
+      return response.data;
+    } catch (error: any) {
+      const errorMessage = error.response?.data?.message || error.message;
+      this.logger.error(`Paystack Refund Error: ${errorMessage}`);
+      throw new InternalServerErrorException(errorMessage || 'Paystack refund failed');
+    }
+  }
+
   async createTransferRecipient(data: {
     name: string;
     account_number: string;

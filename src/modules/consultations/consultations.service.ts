@@ -6,6 +6,7 @@ import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeService } from '../realtime/realtime.service';
 import { PaystackService } from '../payments/paystack.service';
 import { ConsultationPayment } from './schemas/consultation-payment.schema';
+import { JitsiService } from './jitsi.service';
 import { ConsultationOffering, ConsultationOfferingDocument } from './schemas/consultation-offering.schema';
 import { PharmacyConversation } from '../pharmacy-chat/schemas/pharmacy-conversation.schema';
 
@@ -30,6 +31,7 @@ export class ConsultationsService {
     @InjectModel('SystemSetting') private readonly settingModel: Model<any>,
     @InjectModel(ConsultationPayment.name) private readonly paymentModel: Model<any>,
     private readonly paystack: PaystackService,
+    private readonly jitsi: JitsiService,
     private readonly walletsService: WalletsService,
     private readonly notificationsService: NotificationsService,
     private readonly realtime: RealtimeService,
@@ -166,6 +168,42 @@ export class ConsultationsService {
     if (!conversation.consultation.startedAt) conversation.consultation.startedAt = new Date();
     await conversation.save();
     return conversation;
+  }
+
+  /**
+   * A link into the video room for whoever is in this consultation.
+   *
+   * The pharmacist is a moderator, the student a participant. With JaaS configured the token is issued here and cannot be forged client-side; without it the
+   * stored public room is returned so the feature still works.
+   */
+  async joinUrl(userId: string, role: string, conversationId: string) {
+    const conversation: any = await this.conversationModel.findById(conversationId).lean().exec();
+    if (!conversation) throw new NotFoundException('Consultation not found');
+    if (!conversation.consultation?.videoRoom) throw new BadRequestException('This consultation has no video room');
+
+    const vendor = await this.vendorModel.findById(conversation.vendor).select('owner').lean().exec();
+    const isPharmacist = ['vendor', 'admin', 'super_admin'].includes(String(role).toLowerCase());
+    const isCustomer = String(conversation.customer) === String(userId);
+    const isOwner = vendor && String((vendor as any).owner) === String(userId);
+
+    if (isPharmacist && !isOwner) throw new ForbiddenException('This consultation belongs to another store');
+    if (!isPharmacist && !isCustomer) throw new ForbiddenException('This consultation is not yours');
+
+    const participant = isPharmacist && isOwner ? (vendor as any)?.owner : conversation.customer;
+    const user = await this.userModel.findById(participant).select('firstName lastName email').lean().exec();
+    const name = `${(user as any)?.firstName || 'Guest'} ${(user as any)?.lastName || ''}`.trim();
+
+    const signed = this.jitsi.joinUrl(conversation.consultation.videoRoom, {
+      id: String(participant),
+      name,
+      email: (user as any)?.email || '',
+      moderator: Boolean(isPharmacist && isOwner),
+    });
+
+    return {
+      url: signed || conversation.consultation.videoLink,
+      secured: Boolean(signed),
+    };
   }
 
   /**

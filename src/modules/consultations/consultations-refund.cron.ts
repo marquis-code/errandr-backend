@@ -4,6 +4,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Model } from 'mongoose';
 import { WalletsService } from '../wallets/wallets.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { PaystackService } from '../payments/paystack.service';
 
 /**
  * A consultation nobody answered is refunded.
@@ -18,8 +19,10 @@ export class ConsultationsRefundCron {
   constructor(
     @InjectModel('PharmacyConversation') private readonly conversationModel: Model<any>,
     @InjectModel('Vendor') private readonly vendorModel: Model<any>,
+    @InjectModel('ConsultationPayment') private readonly paymentModel: Model<any>,
     private readonly wallets: WalletsService,
     private readonly notifications: NotificationsService,
+    private readonly paystack: PaystackService,
   ) {}
 
   @Cron(CronExpression.EVERY_30_MINUTES)
@@ -61,26 +64,54 @@ export class ConsultationsRefundCron {
         }
 
         const amount = Number(conversation.consultation.amount) || 0;
-        try {
-          await this.wallets.creditWallet(
-            String(conversation.customer),
-            amount,
-            `Refund — unanswered consultation: ${conversation.consultation.title || conversation.subject}`,
-            undefined,
-            `consultation_refund_${String(conversation._id)}`,
-            'refund',
-          );
-        } catch (error: any) {
-          this.logger.warn(`Refund failed for ${conversation._id}: ${error?.message || error}`);
-          continue;
+
+        /*
+         * Card money goes back to the card.
+         *
+         * Crediting the wallet instead leaves a student holding store credit for a consultation they paid for with a bank card — honest value, but not what
+         * they bought. Paystack can refund the original charge, so we try that first and only fall back to the wallet when the refund itself fails.
+         */
+        const cardPayment: any = await this.paymentModel
+          .findOne({ conversation: conversation._id, status: 'paid' })
+          .lean()
+          .exec();
+
+        let refundedToCard = false;
+        if (cardPayment?.reference) {
+          try {
+            await this.paystack.refundTransaction(cardPayment.reference, Math.round(amount * 100));
+            await this.paymentModel.updateOne(
+              { _id: cardPayment._id },
+              { $set: { status: 'refunded', refundedAt: new Date() } },
+            );
+            refundedToCard = true;
+          } catch (error: any) {
+            this.logger.warn(`Card refund failed for ${conversation._id}, crediting wallet instead: ${error?.message || error}`);
+          }
+        }
+
+        if (!refundedToCard) {
+          try {
+            await this.wallets.creditWallet(
+              String(conversation.customer),
+              amount,
+              `Refund — unanswered consultation: ${conversation.consultation.title || conversation.subject}`,
+              undefined,
+              `consultation_refund_${String(conversation._id)}`,
+              'refund',
+            );
+          } catch (error: any) {
+            this.logger.warn(`Refund failed for ${conversation._id}: ${error?.message || error}`);
+            continue;
+          }
         }
 
         conversation.messages.push({
           sender: 'bot',
           senderName: 'Errander',
           body: conversation.consultation.mode && conversation.consultation.mode !== 'chat'
-            ? `The scheduled ${conversation.consultation.mode === 'call' ? 'call' : 'visit'} was never opened by the pharmacy, so ₦${amount.toLocaleString()} has been refunded to your wallet.`
-            : `No pharmacist replied within the ${conversation.consultation.minutes}-minute window, so ₦${amount.toLocaleString()} has been refunded to your wallet.`,
+            ? `The scheduled session was never opened by the pharmacy, so ₦${amount.toLocaleString()} has been ${refundedToCard ? 'refunded to your card' : 'refunded to your wallet'}.`
+            : `No pharmacist replied within the ${conversation.consultation.minutes}-minute window, so ₦${amount.toLocaleString()} has been ${refundedToCard ? 'refunded to your card' : 'refunded to your wallet'}.`,
           at: now,
         });
         conversation.consultation.refundedAt = now;
@@ -92,7 +123,7 @@ export class ConsultationsRefundCron {
         await this.notifications
           .sendNotification(String(conversation.customer), {
             title: 'Consultation refunded',
-            message: `No pharmacist replied in time. ₦${amount.toLocaleString()} is back in your wallet.`,
+            message: `No pharmacist replied in time. ₦${amount.toLocaleString()} is back ${refundedToCard ? 'on your card' : 'in your wallet'}.`,
             type: 'pharmacy_refund',
             data: { conversationId: String(conversation._id) },
           } as any)

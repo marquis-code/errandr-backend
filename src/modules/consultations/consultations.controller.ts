@@ -44,6 +44,12 @@ export class ConsultationsController {
     return this.service.book(req.user._id.toString(), id, body?.scheduledAt);
   }
 
+  @Get(':conversationId/join')
+  @ApiOperation({ summary: 'A signed link into the video room' })
+  join(@Req() req: any, @Param('conversationId') conversationId: string) {
+    return this.service.joinUrl(req.user._id.toString(), req.user.role, conversationId);
+  }
+
   @Post(':conversationId/start')
   @ApiOperation({ summary: 'Pharmacist opens a call or in-person session' })
   start(@Req() req: any, @Param('conversationId') conversationId: string) {

@@ -28,8 +28,8 @@ export class ConsultationPayment {
   @Prop({ type: String, required: true, unique: true })
   reference: string;
 
-  @Prop({ type: String, enum: ['pending', 'paid', 'failed'], default: 'pending', index: true })
-  status: 'pending' | 'paid' | 'failed';
+  @Prop({ type: String, enum: ['pending', 'paid', 'failed', 'refunded'], default: 'pending', index: true })
+  status: 'pending' | 'paid' | 'failed' | 'refunded';
 
   @Prop({ type: Date, default: null })
   scheduledAt?: Date | null;
@@ -39,6 +39,9 @@ export class ConsultationPayment {
 
   @Prop({ type: String, default: '' })
   failureReason?: string;
+
+  @Prop({ type: Date, default: null })
+  refundedAt?: Date | null;
 }
 
 export const ConsultationPaymentSchema = SchemaFactory.createForClass(ConsultationPayment);
