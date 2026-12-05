@@ -18,8 +18,14 @@ export class JitsiService {
     return process.env.JITSI_APP_ID || '';
   }
 
+  /**
+   * The JWT `kid` is `vpaas-magic-cookie-<appUuid>/<keyId>` — the console shows it whole. Some setups store only the short key id, so a bare value is prefixed
+   * with the app id rather than signed into a token JaaS will reject.
+   */
   private get apiKey() {
-    return process.env.JITSI_API_KEY || '';
+    const raw = (process.env.JITSI_API_KEY || '').trim();
+    if (!raw) return '';
+    return raw.includes('/') ? raw : `${this.appId}/${raw}`;
   }
 
   private get privateKey() {
@@ -54,7 +60,7 @@ export class JitsiService {
           },
         },
         this.privateKey,
-        { algorithm: 'RS256', header: { kid: `${this.apiKey}/${this.appId}` } as any },
+        { algorithm: 'RS256', header: { kid: this.apiKey } as any },
       );
 
       return `https://8x8.vc/${this.appId}/${room}?jwt=${token}`;
