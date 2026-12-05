@@ -1965,9 +1965,17 @@ export class OrdersService {
       await user.save();
     }
 
-    // Deduct stock after the order exists: a failed write must not consume the shelf.
-    const stockItems = (data.packs || []).flatMap((pack: any) => pack.items || []);
-    await consumeStock(stockItems.length ? stockItems : (data.items || []));
+    /*
+     * Stock moves when money does.
+     *
+     * An abandoned checkout used to reserve — and therefore lose — the shelf: a student who reached Pay and closed the tab reduced the count without an order. Nothing
+     * is deducted here unless the order was already paid at creation (wallet, or a trusted unpaid flow), and the payment paths deduct exactly once.
+     */
+    if ((order as any).paymentStatus === PaymentStatus.PAID) {
+      await this.applyStockDeduction(order).catch((e) =>
+        this.logger.error(`Stock deduction failed for ${order.orderNumber}: ${e?.message || e}`),
+      );
+    }
 
     return order.populate([
       { path: 'customer', select: 'firstName lastName phone avatar' },
@@ -4410,6 +4418,11 @@ export class OrdersService {
 
     await order.save();
 
+    // The money is in: only now does the shelf move.
+    await this.applyStockDeduction(order).catch((e) =>
+      this.logger.error(`Stock deduction failed for ${order.orderNumber}: ${e?.message || e}`),
+    );
+
     // Handle Pooling
     if (order.intendedPoolId) {
       try {
@@ -5007,6 +5020,102 @@ export class OrdersService {
     return order;
   }
 
+  /**
+   * Take the goods off the shelf, once, when the order is paid.
+   *
+   * Called from every payment confirmation path and guarded by `stockDeducted`, so a retried callback or a double webhook cannot deduct twice. Unpaid orders never
+   * reach here: an abandoned checkout leaves the shelf untouched.
+   */
+  private async applyStockDeduction(order: any): Promise<void> {
+    if (!order || order.stockDeducted) return;
+
+    const vendorId = order.vendor?._id || order.vendor;
+    const vendor = await this.vendorModel.findById(vendorId).select('category vendorType').lean().exec();
+    const isPharmacy = vendor && (
+      String((vendor as any).category || '').toLowerCase() === 'pharmacy' ||
+      String((vendor as any).vendorType || '').toLowerCase() === 'pharmacy'
+    );
+
+    // Only pharmacies hold base-unit stock today; other vendors are marketplaces, not shelves.
+    if (!isPharmacy) {
+      await this.orderModel.updateOne({ _id: order._id }, { $set: { stockDeducted: true } }).catch(() => undefined);
+      return;
+    }
+
+    const items = order.items?.length ? order.items : (order.packs || []).flatMap((pack: any) => pack.items || []);
+    const ids = items.map((i: any) => i.product || i.productId).filter(Boolean);
+    const products = await this.productModel.find({ _id: { $in: ids } }).lean().exec();
+    const productMap = products.reduce((acc: any, p: any) => ({ ...acc, [String(p._id)]: p }), {});
+
+    for (const item of items) {
+      const pData: any = productMap[String(item.product || item.productId)];
+      if (!pData) continue;
+
+      const perPack = Math.max(1, Number(pData.unitsPerPack) || 1);
+      const quantity = Math.max(1, Number(item.quantity) || 1);
+      const unit = String(item.unit || pData.saleUnit || 'pack');
+      const unitsSold = unit === 'pack' ? quantity * perPack : quantity;
+      const variantLabel = String(item.variant || '').trim();
+
+      if (variantLabel && Array.isArray(pData.variants) && pData.variants.length) {
+        const variant = pData.variants.find((v: any) => String(v.label) === variantLabel);
+        if (!variant || variant.stockUnits === null || variant.stockUnits === undefined || variant.stockUnits < 0) continue;
+
+        const moved = await this.productModel.updateOne(
+          { _id: pData._id, variants: { $elemMatch: { label: variantLabel, stockUnits: { $gte: unitsSold } } } },
+          { $inc: { 'variants.$.stockUnits': -unitsSold } },
+        ).catch(() => undefined);
+
+        if (moved?.modifiedCount) {
+          await (this.productModel.db as any).collection('stockmovements').insertOne({
+            vendor: pData.vendor,
+            product: pData._id,
+            productName: pData.name,
+            variant: variantLabel,
+            delta: -unitsSold,
+            before: Number(variant.stockUnits),
+            after: Number(variant.stockUnits) - unitsSold,
+            reason: 'sale',
+            orderId: String(order._id),
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          }).catch(() => undefined);
+        }
+        continue;
+      }
+
+      const known = pData.stockUnits;
+      if (known === null || known === undefined || Number(known) < 0) continue;
+
+      const moved = await this.productModel.updateOne(
+        { _id: pData._id, stockUnits: { $gte: unitsSold } },
+        { $inc: { stockUnits: -unitsSold } },
+      ).catch(() => undefined);
+
+      if (moved?.modifiedCount) {
+        await this.productModel.updateOne(
+          { _id: pData._id },
+          { $set: { stockQuantity: Math.floor(Math.max(0, Number(known) - unitsSold) / perPack) } },
+        ).catch(() => undefined);
+
+        await (this.productModel.db as any).collection('stockmovements').insertOne({
+          vendor: pData.vendor,
+          product: pData._id,
+          productName: pData.name,
+          delta: -unitsSold,
+          before: Number(known),
+          after: Number(known) - unitsSold,
+          reason: 'sale',
+          orderId: String(order._id),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        }).catch(() => undefined);
+      }
+    }
+
+    await this.orderModel.updateOne({ _id: order._id }, { $set: { stockDeducted: true } }).catch(() => undefined);
+  }
+
   async confirmCustomErrandPayment(orderId: string, erranderId: string): Promise<Order> {
     const order = await this.orderModel.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
@@ -5019,6 +5128,11 @@ export class OrdersService {
       timestamp: new Date(),
       note: 'Errander confirmed receipt of P2P transfer. Order confirmed.'
     });
+
+    await order.save();
+    await this.applyStockDeduction(order).catch((e) =>
+      this.logger.error(`Stock deduction failed for ${order.orderNumber}: ${e?.message || e}`),
+    );
 
     // Deduct platform fees from Errander's wallet
     const calculatedPlatformShare = order.platformShare || ((order.serviceFee || 0) + (order.deliveryFee ? order.deliveryFee * 0.20 : 0));

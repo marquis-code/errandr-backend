@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { checkIsOpen } from '../../utils/vendor-helpers';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
@@ -468,6 +468,74 @@ export class ProductsService {
     if (!Number.isFinite(units) || units < 0) return data;
     const perPack = Math.max(1, Number(data.unitsPerPack) || 1);
     return { ...data, stockQuantity: Math.floor(units / perPack) };
+  }
+
+  /**
+   * Restock without opening the product form.
+   *
+   * A delivery arrives and the count changes; making a pharmacist open a full edit drawer for that is how counts go stale. This adjusts the shelf in one request,
+   * records it in the ledger as a restock, and keeps the derived pack figure in step.
+   */
+  async adjustStock(ownerId: string, productId: string, delta: number, variantLabel?: string): Promise<any> {
+    const vendor = await this.vendorsService.findByOwner(ownerId);
+    const product: any = await this.productModel.findById(productId);
+    if (!product) throw new NotFoundException('Product not found');
+    if (String(product.vendor) !== String((vendor as any)._id)) {
+      throw new ForbiddenException('This product belongs to another store');
+    }
+
+    const change = Math.trunc(Number(delta) || 0);
+    if (!change) return { ok: true, unchanged: true };
+
+    const perPack = Math.max(1, Number(product.unitsPerPack) || 1);
+    const label = String(variantLabel || '').trim();
+
+    if (label && Array.isArray(product.variants) && product.variants.length) {
+      const variant = product.variants.find((v: any) => String(v.label) === label);
+      if (!variant) throw new NotFoundException('That strength does not exist on this product');
+
+      const before = variant.stockUnits === null || variant.stockUnits === undefined ? 0 : Number(variant.stockUnits);
+      const after = Math.max(0, before + change);
+      variant.stockUnits = after;
+      await product.save();
+
+      await (this.productModel.db as any).collection('stockmovements').insertOne({
+        vendor: product.vendor,
+        product: product._id,
+        productName: product.name,
+        variant: label,
+        delta: after - before,
+        before,
+        after,
+        reason: change > 0 ? 'restock' : 'manual',
+        actor: 'vendor',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }).catch(() => undefined);
+
+      return { ok: true, stockUnits: after, variant: label };
+    }
+
+    const before = product.stockUnits === null || product.stockUnits === undefined ? 0 : Number(product.stockUnits);
+    const after = Math.max(0, before + change);
+    product.stockUnits = after;
+    product.stockQuantity = Math.floor(after / perPack);
+    await product.save();
+
+    await (this.productModel.db as any).collection('stockmovements').insertOne({
+      vendor: product.vendor,
+      product: product._id,
+      productName: product.name,
+      delta: after - before,
+      before,
+      after,
+      reason: change > 0 ? 'restock' : 'manual',
+      actor: 'vendor',
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    }).catch(() => undefined);
+
+    return { ok: true, stockUnits: after, packs: product.stockQuantity };
   }
 
   async update(id: string, data: Partial<Product>): Promise<Product> {

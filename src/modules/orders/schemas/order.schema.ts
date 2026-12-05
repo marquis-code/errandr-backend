@@ -314,6 +314,10 @@ export class Order extends Document {
     },
     default: { status: 'not_required' },
   })
+  /** Stock is deducted once, when the order is paid — not when it is created. */
+  @Prop({ type: Boolean, default: false })
+  stockDeducted?: boolean;
+
   /** Summarise this order without item names: notifications, rider notes and WhatsApp. */
   @Prop({ type: Boolean, default: false })
   isDiscreet?: boolean;

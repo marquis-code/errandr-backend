@@ -230,6 +230,17 @@ export class ProductsController {
     return this.productsService.findById(id, req);
   }
 
+  @Put(':id/stock')
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Add or remove stock without editing the product' })
+  adjustStock(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { delta: number; variant?: string },
+  ) {
+    return this.productsService.adjustStock((user._id as unknown) as string, id, body?.delta, body?.variant);
+  }
+
   @Put(':id')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
