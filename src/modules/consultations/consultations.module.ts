@@ -8,6 +8,8 @@ import { ConsultationsPublicController } from './consultations.public.controller
 import { WalletsModule } from '../wallets/wallets.module';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { RealtimeModule } from '../realtime/realtime.module';
+import { PaymentsModule } from '../payments/payments.module';
+import { ConsultationPayment, ConsultationPaymentSchema } from './schemas/consultation-payment.schema';
 import { PharmacyConversation, PharmacyConversationSchema } from '../pharmacy-chat/schemas/pharmacy-conversation.schema';
 import { Schema } from 'mongoose';
 
@@ -15,6 +17,7 @@ import { Schema } from 'mongoose';
   imports: [
     MongooseModule.forFeature([
       { name: ConsultationOffering.name, schema: ConsultationOfferingSchema },
+      { name: ConsultationPayment.name, schema: ConsultationPaymentSchema },
       { name: PharmacyConversation.name, schema: PharmacyConversationSchema },
       { name: 'Vendor', schema: new Schema({}, { strict: false, collection: 'vendors' }) },
       { name: 'User', schema: new Schema({}, { strict: false, collection: 'users' }) },
@@ -23,6 +26,7 @@ import { Schema } from 'mongoose';
     WalletsModule,
     NotificationsModule,
     RealtimeModule,
+    PaymentsModule,
   ],
   controllers: [ConsultationsController, ConsultationsPublicController],
   providers: [ConsultationsService, ConsultationsRefundCron],

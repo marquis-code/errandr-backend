@@ -56,6 +56,18 @@ export class ConsultationsController {
     return this.service.complete(req.user._id.toString(), conversationId);
   }
 
+  @Post(':id/card-checkout')
+  @ApiOperation({ summary: 'Pay for a consultation by card (Paystack)' })
+  cardCheckout(@Req() req: any, @Param('id') id: string, @Body() body: { scheduledAt?: string; callbackBase?: string }) {
+    return this.service.startCardPayment(req.user._id.toString(), id, body?.scheduledAt, body?.callbackBase);
+  }
+
+  @Post('verify-payment')
+  @ApiOperation({ summary: 'Verify a card payment and start the consultation' })
+  verifyPayment(@Req() req: any, @Body() body: { reference: string }) {
+    return this.service.verifyCardPayment(req.user._id.toString(), String(body?.reference || ''));
+  }
+
   @Post(':conversationId/check-in')
   @ApiOperation({ summary: 'Student checks in at the pharmacy with their code' })
   checkIn(@Req() req: any, @Param('conversationId') conversationId: string, @Body() body: { code: string }) {

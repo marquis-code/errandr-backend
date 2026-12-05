@@ -4,6 +4,8 @@ import { Model, Types } from 'mongoose';
 import { WalletsService } from '../wallets/wallets.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { RealtimeService } from '../realtime/realtime.service';
+import { PaystackService } from '../payments/paystack.service';
+import { ConsultationPayment } from './schemas/consultation-payment.schema';
 import { ConsultationOffering, ConsultationOfferingDocument } from './schemas/consultation-offering.schema';
 import { PharmacyConversation } from '../pharmacy-chat/schemas/pharmacy-conversation.schema';
 
@@ -26,6 +28,8 @@ export class ConsultationsService {
     @InjectModel('Vendor') private readonly vendorModel: Model<any>,
     @InjectModel('User') private readonly userModel: Model<any>,
     @InjectModel('SystemSetting') private readonly settingModel: Model<any>,
+    @InjectModel(ConsultationPayment.name) private readonly paymentModel: Model<any>,
+    private readonly paystack: PaystackService,
     private readonly walletsService: WalletsService,
     private readonly notificationsService: NotificationsService,
     private readonly realtime: RealtimeService,
@@ -164,6 +168,95 @@ export class ConsultationsService {
     return conversation;
   }
 
+  /**
+   * Card payment for a consultation.
+   *
+   * A student without a wallet balance is not a student without money. The intent is written before Paystack is called, verified against our own reference,
+   * then credited to the wallet and spent through the same book() path — so the session, the split and the pharmacy payout are identical to a wallet payment
+   * and there is only one place that can create a paid session.
+   */
+  async startCardPayment(customerId: string, offeringId: string, scheduledAtInput?: string, callbackBase?: string) {
+    const offering = await this.offeringModel.findById(offeringId).lean().exec();
+    if (!offering || !offering.isActive) throw new NotFoundException('This consultation is not available');
+
+    const vendor = await this.vendorModel.findById((offering as any).vendor).select('_id owner').lean().exec();
+    if (!vendor) throw new NotFoundException('Pharmacy not found');
+    if (String((vendor as any).owner) === String(customerId)) throw new BadRequestException('You cannot book your own consultation');
+
+    const amount = Number((offering as any).price) || 0;
+    if (amount <= 0) return this.book(customerId, offeringId, scheduledAtInput);
+
+    const customer = await this.userModel.findById(customerId).select('email').lean().exec();
+    const email = String((customer as any)?.email || '');
+    if (!email) throw new BadRequestException('Add an email to your account to pay by card');
+
+    const reference = `consult_${String((offering as any)._id)}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await this.paymentModel.create({
+      customer: new Types.ObjectId(customerId),
+      vendor: (vendor as any)._id,
+      offering: (offering as any)._id,
+      amount,
+      reference,
+      status: 'pending',
+      scheduledAt: scheduledAtInput ? new Date(scheduledAtInput) : null,
+    });
+
+    const init: any = await this.paystack.initializeTransaction({
+      amount,
+      email,
+      reference,
+      callback_url: `${callbackBase || process.env.APP_URL || 'https://erranders.org'}/pharmacy/consultation/complete?reference=${reference}`,
+      metadata: { kind: 'pharmacist_consultation', offeringId: String((offering as any)._id) },
+    });
+
+    return { reference, amount, authorizationUrl: init?.data?.authorization_url || init?.authorization_url };
+  }
+
+  async verifyCardPayment(customerId: string, reference: string) {
+    const record = await this.paymentModel.findOne({ reference }).exec();
+    if (!record) throw new NotFoundException('Payment not found');
+    if (String(record.customer) !== String(customerId)) throw new ForbiddenException('This payment is not yours');
+
+    if (record.status === 'paid' && record.conversation) {
+      const existing = await this.conversationModel.findById(record.conversation).lean().exec();
+      if (existing) return existing;
+    }
+
+    const verification: any = await this.paystack.verifyTransaction(reference);
+    const data = verification?.data || verification;
+    const paid = String(data?.status || '').toLowerCase() === 'success';
+    const paidAmount = Number(data?.amount || 0) / 100;
+
+    if (!paid || paidAmount + 0.01 < Number(record.amount)) {
+      record.status = 'failed';
+      record.failureReason = paid ? 'Amount mismatch' : String(data?.gateway_response || 'Payment not successful');
+      await record.save();
+      throw new BadRequestException('That payment was not successful, so no consultation was started.');
+    }
+
+    // Verified money becomes wallet money, then the normal booking path spends it.
+    await this.walletsService.creditWallet(
+      customerId,
+      Number(record.amount),
+      'Card payment — pharmacist consultation',
+      undefined,
+      reference,
+      'credit',
+    );
+
+    const conversation: any = await this.book(
+      customerId,
+      String(record.offering),
+      record.scheduledAt ? new Date(record.scheduledAt).toISOString() : undefined,
+    );
+
+    record.status = 'paid';
+    record.conversation = conversation._id;
+    await record.save();
+
+    return conversation;
+  }
+
   async book(customerId: string, offeringId: string, scheduledAtInput?: string) {
     const offering = await this.offeringModel.findById(offeringId).lean().exec();
     if (!offering || !offering.isActive) throw new NotFoundException('This consultation is not available');
@@ -194,7 +287,7 @@ export class ConsultationsService {
     }
 
     const now = new Date();
-    const mode = ((offering as any).mode || 'chat') as 'chat' | 'call' | 'in_person';
+    const mode = ((offering as any).mode || 'chat') as 'chat' | 'call' | 'video' | 'in_person';
 
     /*
      * A call or an in-person visit happens at a time, in a place. A chat does not.
@@ -216,6 +309,9 @@ export class ConsultationsService {
     }
 
     const checkInCode = mode === 'in_person' ? String(Math.floor(1000 + Math.random() * 9000)) : '';
+    // A video consultation gets a room on the configured Jitsi host. The link is the room; there is nothing to provision and no key to hold.
+    const jitsiDomain = process.env.JITSI_DOMAIN || 'meet.jit.si';
+    const videoRoom = mode === 'video' ? `ErrandersConsult-${String((offering as any)._id)}-${Date.now().toString(36)}` : '';
     const expiresAt = new Date(now.getTime() + Number((offering as any).durationMinutes) * 60 * 1000);
 
     /*
@@ -265,6 +361,8 @@ export class ConsultationsService {
         scheduledAt,
         status: 'paid',
         checkInCode,
+        videoRoom,
+        videoLink: videoRoom ? `https://${jitsiDomain}/${videoRoom}` : '',
         platformFee,
         vendorPayout,
       },
@@ -276,7 +374,7 @@ export class ConsultationsService {
             ? (amount > 0
               ? `Paid consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes. A pharmacist has been notified and the window closes at ${expiresAt.toLocaleTimeString()}.`
               : `Consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes.`)
-            : `${mode === 'call' ? 'Call' : 'In-person visit'} booked: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes on ${scheduledAt!.toLocaleString()}.${checkInCode ? ` Check-in code: ${checkInCode}.` : ''}`,
+            : `${mode === 'call' ? 'Call' : mode === 'video' ? 'Video consultation' : 'In-person visit'} booked: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes on ${scheduledAt!.toLocaleString()}.${checkInCode ? ` Check-in code: ${checkInCode}.` : ''}`,
           at: now,
         },
       ],

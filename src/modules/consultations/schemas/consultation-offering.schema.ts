@@ -28,8 +28,8 @@ export class ConsultationOffering {
   @Prop({ type: Number, required: true, min: 0 })
   price: number;
 
-  @Prop({ type: String, enum: ['chat', 'call', 'in_person'], default: 'chat' })
-  mode: 'chat' | 'call' | 'in_person';
+  @Prop({ type: String, enum: ['chat', 'call', 'video', 'in_person'], default: 'chat' })
+  mode: 'chat' | 'call' | 'video' | 'in_person';
 
   @Prop({ type: Boolean, default: true })
   isActive: boolean;
