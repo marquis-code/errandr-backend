@@ -601,12 +601,22 @@ export class NotificationsService {
         }
       }
 
-      // 5. Build Order Items
+      /*
+       * 5. Build Order Items
+       *
+       * A discreet order never names what was bought. The customer still gets order number, total, PIN and ETA; the medicine stays private
+       * on a phone that may be shared, unlocked on a hostel bunk.
+       */
+      const discreet = order.isDiscreet === true;
       const items = (order.items || []).map((i: any) => ({
-        name: i.name || i.product?.name || i.title,
+        name: discreet ? 'Pharmacy item' : (i.name || i.product?.name || i.title),
         quantity: i.quantity || 1,
         price: i.price,
       }));
+
+      if (discreet) {
+        storeName = 'A pharmacy';
+      }
 
       if (items.length === 0 && order.customDetails?.description) {
         items.push({

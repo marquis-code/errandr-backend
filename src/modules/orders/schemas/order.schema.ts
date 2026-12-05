@@ -314,6 +314,21 @@ export class Order extends Document {
     },
     default: { status: 'not_required' },
   })
+  /** Summarise this order without item names: notifications, rider notes and WhatsApp. */
+  @Prop({ type: Boolean, default: false })
+  isDiscreet?: boolean;
+
+  /** Photograph of the sealed pack taken by the pharmacist before dispatch. */
+  @Prop({ type: String, default: '' })
+  dispenseProofImage?: string;
+
+  @Prop({ type: Date, default: null })
+  dispenseProofAt?: Date | null;
+
+  /** When the refill nudge was sent, so a monthly medicine is mentioned once, not daily. */
+  @Prop({ type: Date, default: null })
+  refillRemindedAt?: Date | null;
+
   pharmacistReview?: {
     status: 'not_required' | 'pending' | 'approved' | 'rejected';
     reviewedBy?: string;

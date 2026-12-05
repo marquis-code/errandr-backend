@@ -180,6 +180,47 @@ export class PharmacyChatService {
     return { ok: true, status: 'closed' };
   }
 
+  /**
+   * The pharmacist photographs the sealed pack before it leaves the counter.
+   *
+   * The strongest trust signal available to a student in a market with counterfeit medicine: proof that the box was sealed, in a licensed
+   * premises, before a rider touched it. The photo is attached to the order and the customer is told it exists — without naming a discreet
+   * item.
+   */
+  async submitDispenseProof(ownerId: string, orderId: string, imageUrl: string) {
+    const url = String(imageUrl || '').trim();
+    if (!/^https?:\/\//i.test(url)) throw new BadRequestException('A photo URL is required');
+
+    const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id').lean().exec();
+    if (!vendor) throw new ForbiddenException('No store linked to this account');
+
+    const orders = (this.conversationModel.db as any).collection('orders');
+    const order = await orders.findOne({ _id: new Types.ObjectId(orderId) });
+    if (!order) throw new NotFoundException('Order not found');
+    if (String(order.vendor) !== String((vendor as any)._id)) {
+      throw new ForbiddenException('This order belongs to another store');
+    }
+
+    await orders.updateOne(
+      { _id: order._id },
+      { $set: { dispenseProofImage: url, dispenseProofAt: new Date() } },
+    );
+
+    const customerId = String(order.customer?._id || order.customer);
+    await this.notificationsService
+      .sendNotification(customerId, {
+        title: 'Sealed and photographed',
+        message: order.isDiscreet
+          ? 'Your pharmacy photographed the sealed pack before dispatch. Open the order to see it.'
+          : 'Your pharmacy photographed the sealed pack before dispatch — open the order to check it before it arrives.',
+        type: 'pharmacy_proof',
+        data: { orderId: String(order._id) },
+      } as any)
+      .catch(() => undefined);
+
+    return { ok: true, image: url };
+  }
+
   async listForCustomer(customerId: string) {
     return this.conversationModel
       .find({ customer: new Types.ObjectId(customerId) })

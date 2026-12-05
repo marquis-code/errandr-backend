@@ -1036,6 +1036,19 @@ export class OrdersService {
       return acc;
     }, {} as Record<string, any>);
 
+    /*
+     * Discretion is decided from the products, not the client.
+     *
+     * A basket holding emergency contraception, PEP, an STI test or a mental-health medicine is summarised without item names in every
+     * notification, WhatsApp message and rider note. The customer can ask for discretion on any order; they cannot ask for it off one
+     * that contains a sensitive item.
+     */
+    const basketHasSensitive = [...allProducts, ...allMenuItems].some((p: any) => p.isSensitive === true);
+    if (basketHasSensitive) {
+      (data as any).isDiscreet = true;
+    }
+    (data as any).isDiscreet = (data as any).isDiscreet === true || basketHasSensitive;
+
     // ─── Pharmacy gate ────────────────────────────────────────────────
     // A prescription-only medicine cannot be ordered like a sandwich. This refuses the order
     // before any payment is taken, and names what is missing so the customer can act.
@@ -2862,6 +2875,27 @@ export class OrdersService {
     return { success: true, message: 'Feedback submitted successfully' };
   }
 
+
+  /**
+   * Riders collect a parcel, not a diagnosis.
+   *
+   * A discreet order reaches the rider without item names: they still get the store, the address, the PIN and the fee, and the packing
+   * note says nothing a glance at their phone could reveal. The customer and the pharmacy see the real contents.
+   */
+  private maskForRider(order: any) {
+    if (!order || order.isDiscreet !== true) return order;
+    return {
+      ...order,
+      items: (order.items || []).map((item: any) => ({ ...item, name: 'Pharmacy item' })),
+      packs: (order.packs || []).map((pack: any) => ({
+        ...pack,
+        items: (pack.items || []).map((item: any) => ({ ...item, name: 'Pharmacy item' })),
+      })),
+      vendorNote: '',
+      customerNote: '',
+    };
+  }
+
   async getErranderOrders(erranderId: string, req?: any) {
     const filter: any = {
       $or: [
@@ -2898,7 +2932,7 @@ export class OrdersService {
         order.erranderPayout = order.deliveryFee;
         order.erranderShare = order.deliveryFee;
       }
-      return order;
+      return this.maskForRider(order);
     });
   }
 
@@ -2967,7 +3001,7 @@ export class OrdersService {
         order.erranderPayout = order.deliveryFee;
         order.erranderShare = order.deliveryFee;
       }
-      return order;
+      return this.maskForRider(order);
     });
   }
 

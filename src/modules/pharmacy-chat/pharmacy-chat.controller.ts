@@ -65,6 +65,12 @@ export class PharmacyChatController {
     return this.service.close(req.user._id.toString(), req.user.role, id, body?.note);
   }
 
+  @Post('vendor/prescriptions/:orderId/proof')
+  @ApiOperation({ summary: 'Attach a photo of the sealed pack to an order' })
+  submitProof(@Req() req: any, @Param('orderId') orderId: string, @Body() body: { image: string }) {
+    return this.service.submitDispenseProof(req.user._id.toString(), orderId, body?.image);
+  }
+
   @Post(':id/messages')
   @ApiOperation({ summary: 'Reply in a pharmacy conversation' })
   reply(@Req() req: any, @Param('id') id: string, @Body() body: { message: string; attachments?: any[] }) {

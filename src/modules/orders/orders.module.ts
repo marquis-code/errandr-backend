@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { MongooseModule } from '@nestjs/mongoose';
 import { OrdersService } from './orders.service';
+import { RefillReminderCron } from './refill-reminder.cron';
 import { OrdersController } from './orders.controller';
 import { NotificationsModule } from '../notifications/notifications.module';
 import { QueuesModule } from '../queues/queues.module';
@@ -73,7 +74,7 @@ import { OrdersExpiryCron } from './orders-expiry.cron';
     InstitutionsModule,
   ],
   controllers: [OrdersController, SimulationController, RecurringOrdersController],
-  providers: [OrdersService, BatchDeliveryService, OrderSchedulerService, NegotiationService, NegotiationGateway, RecurringOrdersService, RecurringOrdersCronService, SubstituteTimeoutService, OrdersExpiryCron],
+  providers: [OrdersService, BatchDeliveryService, OrderSchedulerService, NegotiationService, NegotiationGateway, RecurringOrdersService, RecurringOrdersCronService, SubstituteTimeoutService, OrdersExpiryCron, RefillReminderCron],
   exports: [OrdersService, BatchDeliveryService, NegotiationService, RecurringOrdersService, MongooseModule],
 })
 export class OrdersModule {}

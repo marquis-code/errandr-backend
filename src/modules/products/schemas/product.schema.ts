@@ -73,6 +73,15 @@ export class Product extends Document {
   @Prop({ type: Number, default: null })
   minimumAge?: number | null;
 
+  /**
+   * Buy it quietly.
+   *
+   * Emergency contraception, PEP, STI tests, mental-health medicines — things a student will not order if the notification, the rider or
+   * a shared WhatsApp says what it is. Orders containing one of these are summarised without item names end to end.
+   */
+  @Prop({ type: Boolean, default: false })
+  isSensitive?: boolean;
+
   @Prop({ default: false })
   isFeatured: boolean;
 
