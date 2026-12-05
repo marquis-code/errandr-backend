@@ -82,6 +82,30 @@ export class Product extends Document {
   @Prop({ type: Boolean, default: false })
   isSensitive?: boolean;
 
+  /**
+   * What one unit of this product is, and whether it may be broken.
+   *
+   * A pharmacy sells a pack of 20 tablets, or 5 tablets from it. A sachet of ORS is a unit; a bottle of syrup is a unit. Without these
+   * three fields the only thing the app could sell was a sealed pack, which is not how anyone buys paracetamol at a counter.
+   */
+  @Prop({ type: String, enum: ['pack', 'sachet', 'strip', 'tablet', 'capsule', 'bottle', 'vial', 'tube', 'piece'], default: 'pack' })
+  saleUnit?: string;
+
+  /** How many loose units one pack contains. 1 means the pack is indivisible. */
+  @Prop({ type: Number, default: 1 })
+  unitsPerPack?: number;
+
+  @Prop({ type: Boolean, default: false })
+  allowLooseSale?: boolean;
+
+  /** Price of one loose tablet/capsule/sachet. 0 means derive from the pack price. */
+  @Prop({ type: Number, default: 0 })
+  looseUnitPrice?: number;
+
+  /** The loose unit's name, e.g. 'tablet'. Defaults from saleUnit. */
+  @Prop({ type: String, default: '' })
+  looseUnitLabel?: string;
+
   @Prop({ default: false })
   isFeatured: boolean;
 

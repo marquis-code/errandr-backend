@@ -1015,6 +1015,32 @@ export class OrdersService {
     let hasPrepaidItems = false;
     let allProductIds: Types.ObjectId[] = [];
 
+    /*
+     * Stock is kept in packs; a loose sale consumes a fraction of one.
+     *
+     * Selling 5 tablets from a 20-tablet pack takes 25% of a pack. The counter is floor-safe rather than exact: we deduct the packs a sale
+     * cannot avoid using, so the shelf never claims stock that has been partly sold. -1 means unlimited and is left alone.
+     */
+    const consumeStock = async (itemsForStock: any[]) => {
+      const pharmacy = String((vendor as any).category || '').toLowerCase() === 'pharmacy';
+      if (!pharmacy) return;
+
+      for (const item of itemsForStock) {
+        const productId = item.productId || item.product;
+        const pData: any = productMap[String(productId)];
+        if (!pData || Number(pData.stockQuantity) < 0) continue;
+
+        const quantity = Number(item.quantity) || 1;
+        const unit = String(item.unit || pData.saleUnit || 'pack');
+        const perPack = Math.max(1, Number(pData.unitsPerPack) || 1);
+        const packs = unit === 'pack' || unit === String(pData.saleUnit) ? quantity : Math.ceil(quantity / perPack);
+
+        await this.productModel
+          .updateOne({ _id: pData._id, stockQuantity: { $gte: packs } }, { $inc: { stockQuantity: -packs } })
+          .catch(() => undefined);
+      }
+    };
+
     if (data.packs && data.packs.length > 0) {
       data.packs.forEach((pack: any) => {
         pack.items.forEach((item: any) => {
@@ -1800,6 +1826,10 @@ export class OrdersService {
 
       await user.save();
     }
+
+    // Deduct stock after the order exists: a failed write must not consume the shelf.
+    const stockItems = (data.packs || []).flatMap((pack: any) => pack.items || []);
+    await consumeStock(stockItems.length ? stockItems : (data.items || []));
 
     return order.populate([
       { path: 'customer', select: 'firstName lastName phone avatar' },
