@@ -42,7 +42,7 @@ export class Transaction {
   @Prop({ type: MongooseSchema.Types.Mixed })
   metadata?: any;
 
-  @Prop({ type: String, enum: ['automatic', 'manual'], default: 'automatic' })
+  @Prop({ type: String, enum: ['automatic', 'manual', 'payment', 'credit', 'refund', 'consultation', 'order'], default: 'automatic' })
   actionType: string;
 
   @Prop({ type: MongooseSchema.Types.ObjectId, ref: 'User', required: false })

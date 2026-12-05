@@ -49,7 +49,12 @@ export class ConsultationsService {
     const feeType = value.consultationServiceFeeType === 'percentage' ? 'percentage' : 'flat';
     const feeValue = Math.max(0, Number(value.consultationServiceFee ?? 150));
     // Flat: the same naira on every consultation. Percentage: a share of the pharmacist's price, rounded to whole naira.
-    const serviceFee = feeType === 'percentage' ? Math.round((price * Math.min(100, feeValue)) / 100) : feeValue;
+    // Free means free: a ₦0 consultation must not be charged a ₦150 platform fee.
+    const serviceFee = price <= 0
+      ? 0
+      : feeType === 'percentage'
+        ? Math.round((price * Math.min(100, feeValue)) / 100)
+        : feeValue;
     const commissionPct = Math.max(0, Math.min(100, Number(value.consultationCommissionPercentage ?? 15)));
 
     const platformFee = Math.round((price * commissionPct) / 100);
