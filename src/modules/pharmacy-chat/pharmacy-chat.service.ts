@@ -230,6 +230,86 @@ export class PharmacyChatService {
       .exec();
   }
 
+  /** The pharmacy's phone, for a customer who has an open thread with it. */
+  async contactFor(customerId: string, conversationId: string) {
+    const conversation = await this.conversationModel.findById(conversationId).select('customer vendor').lean().exec();
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (String((conversation as any).customer) !== String(customerId)) {
+      throw new ForbiddenException('This conversation is not yours');
+    }
+
+    const vendor = await this.vendorModel.findById((conversation as any).vendor).select('storeName phone owner').lean().exec();
+    if (!vendor) throw new NotFoundException('Pharmacy not found');
+
+    const phone = await this.pharmacyPhone(vendor);
+    const digits = String(phone).replace(/\D/g, '');
+    return {
+      pharmacyName: (vendor as any).storeName || 'Pharmacy',
+      phone: digits,
+      whatsappLink: digits ? `https://wa.me/${digits}` : '',
+    };
+  }
+
+  /**
+   * Nudge a pharmacy that has stopped answering.
+   *
+   * One tap sends the bot to the pharmacy's WhatsApp and raises the thread again in their dashboard, so a question cannot die in silence. It is
+   * rate-limited per thread: a ping every minute trains the pharmacy to ignore pings.
+   */
+  async ping(customerId: string, conversationId: string) {
+    const conversation = await this.conversationModel.findById(conversationId);
+    if (!conversation) throw new NotFoundException('Conversation not found');
+    if (String(conversation.customer) !== String(customerId)) {
+      throw new ForbiddenException('This conversation is not yours');
+    }
+    if (conversation.status === 'closed') {
+      throw new BadRequestException('This conversation is closed. Start a new question.');
+    }
+
+    const lastPing = conversation.lastPingAt ? new Date(conversation.lastPingAt).getTime() : 0;
+    const minutesSince = (Date.now() - lastPing) / 60000;
+    if (lastPing && minutesSince < 10) {
+      throw new BadRequestException(`You pinged this pharmacy ${Math.max(1, Math.round(minutesSince))} minute(s) ago. Give them a little longer, or call them on WhatsApp.`);
+    }
+
+    const vendor = await this.vendorModel.findById(conversation.vendor).lean().exec();
+    if (!vendor) throw new NotFoundException('Pharmacy not found');
+
+    conversation.lastPingAt = new Date();
+    conversation.pingCount = Number(conversation.pingCount || 0) + 1;
+    conversation.lastMessageAt = new Date();
+    conversation.messages.push({
+      sender: 'bot',
+      senderName: 'Errander',
+      body: 'You pinged the pharmacy — they have been notified on WhatsApp.',
+      at: new Date(),
+    } as any);
+    await conversation.save();
+
+    const customer = await this.userModel.findById(customerId).select('firstName lastName').lean().exec();
+    const name = `${(customer as any)?.firstName || 'A customer'} ${(customer as any)?.lastName || ''}`.trim();
+    const phone = await this.pharmacyPhone(vendor);
+
+    if (phone) {
+      await this.notificationsService
+        .sendWhatsApp(
+          phone,
+          `🤖 *Erranders Bot*\n\n${name} is waiting for an answer about "${conversation.subject}".\n\nThey have pinged you ${conversation.pingCount} time(s) — please reply in the vendor dashboard.`,
+          { isPriority: true } as any,
+        )
+        .catch(() => undefined);
+    }
+
+    this.realtime.emitToUser(String((vendor as any).owner || ''), 'pharmacy:thread', {
+      conversationId: String(conversation._id),
+      subject: conversation.subject,
+      message: 'Customer pinged you',
+      createdAt: new Date(),
+    });
+
+    return { ok: true, pingCount: conversation.pingCount };
+  }
+
   /** How many pharmacist replies a customer has not opened, per thread. */
   private unreadForCustomer(conversation: any): number {
     const since = conversation?.customerReadAt ? new Date(conversation.customerReadAt).getTime() : 0;

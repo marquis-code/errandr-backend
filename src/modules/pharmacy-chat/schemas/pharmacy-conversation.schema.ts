@@ -108,6 +108,13 @@ export class PharmacyConversation {
     refundAmount?: number;
   } | null;
 
+  /** Nudges from the customer when the pharmacy has gone quiet. Rate-limited at the service level. */
+  @Prop({ type: Date, default: null })
+  lastPingAt?: Date | null;
+
+  @Prop({ type: Number, default: 0 })
+  pingCount?: number;
+
   /** When each side last opened the thread. Unread is counted from these, not from a boolean. */
   @Prop({ type: Date, default: null })
   customerReadAt?: Date;

@@ -25,6 +25,18 @@ export class PharmacyChatController {
     return this.service.listForCustomerWithUnread(req.user._id.toString());
   }
 
+  @Get(':id/contact')
+  @ApiOperation({ summary: "A pharmacy's phone, for a customer in this thread" })
+  contact(@Req() req: any, @Param('id') id: string) {
+    return this.service.contactFor(req.user._id.toString(), id);
+  }
+
+  @Post(':id/ping')
+  @ApiOperation({ summary: 'Nudge a pharmacy that has stopped answering' })
+  ping(@Req() req: any, @Param('id') id: string) {
+    return this.service.ping(req.user._id.toString(), id);
+  }
+
   @Post(':id/read')
   @ApiOperation({ summary: 'Mark a pharmacy conversation read' })
   markRead(@Req() req: any, @Param('id') id: string) {
