@@ -1,0 +1,28 @@
+import { Module } from '@nestjs/common';
+import { MongooseModule } from '@nestjs/mongoose';
+import { ConsultationOffering, ConsultationOfferingSchema } from './schemas/consultation-offering.schema';
+import { ConsultationsService } from './consultations.service';
+import { ConsultationsController } from './consultations.controller';
+import { WalletsModule } from '../wallets/wallets.module';
+import { NotificationsModule } from '../notifications/notifications.module';
+import { RealtimeModule } from '../realtime/realtime.module';
+import { PharmacyConversation, PharmacyConversationSchema } from '../pharmacy-chat/schemas/pharmacy-conversation.schema';
+import { Schema } from 'mongoose';
+
+@Module({
+  imports: [
+    MongooseModule.forFeature([
+      { name: ConsultationOffering.name, schema: ConsultationOfferingSchema },
+      { name: PharmacyConversation.name, schema: PharmacyConversationSchema },
+      { name: 'Vendor', schema: new Schema({}, { strict: false, collection: 'vendors' }) },
+      { name: 'User', schema: new Schema({}, { strict: false, collection: 'users' }) },
+    ]),
+    WalletsModule,
+    NotificationsModule,
+    RealtimeModule,
+  ],
+  controllers: [ConsultationsController],
+  providers: [ConsultationsService],
+  exports: [ConsultationsService],
+})
+export class ConsultationsModule {}

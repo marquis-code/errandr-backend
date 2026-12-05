@@ -65,6 +65,27 @@ export class PharmacyConversation {
   @Prop({ type: Date, default: null })
   lastMessageAt?: Date;
 
+  /** Set when the thread was opened by paying for a consultation. */
+  @Prop({
+    type: {
+      offeringId: { type: Types.ObjectId, ref: 'ConsultationOffering' },
+      title: { type: String, default: '' },
+      minutes: { type: Number, default: 0 },
+      amount: { type: Number, default: 0 },
+      paidAt: { type: Date, default: null },
+      expiresAt: { type: Date, default: null },
+    },
+    default: null,
+  })
+  consultation?: {
+    offeringId?: Types.ObjectId;
+    title?: string;
+    minutes?: number;
+    amount?: number;
+    paidAt?: Date | null;
+    expiresAt?: Date | null;
+  } | null;
+
   /** When each side last opened the thread. Unread is counted from these, not from a boolean. */
   @Prop({ type: Date, default: null })
   customerReadAt?: Date;
