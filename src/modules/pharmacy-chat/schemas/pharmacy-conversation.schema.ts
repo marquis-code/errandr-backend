@@ -74,6 +74,13 @@ export class PharmacyConversation {
       amount: { type: Number, default: 0 },
       paidAt: { type: Date, default: null },
       expiresAt: { type: Date, default: null },
+      mode: { type: String, enum: ['chat', 'call', 'in_person'], default: 'chat' },
+      scheduledAt: { type: Date, default: null },
+      status: { type: String, enum: ['paid', 'in_progress', 'completed', 'no_show', 'refunded'], default: 'paid' },
+      startedAt: { type: Date, default: null },
+      completedAt: { type: Date, default: null },
+      checkInCode: { type: String, default: '' },
+      checkedInAt: { type: Date, default: null },
       platformFee: { type: Number, default: 0 },
       vendorPayout: { type: Number, default: 0 },
       refundedAt: { type: Date, default: null },
@@ -88,6 +95,13 @@ export class PharmacyConversation {
     amount?: number;
     paidAt?: Date | null;
     expiresAt?: Date | null;
+    mode?: 'chat' | 'call' | 'in_person';
+    scheduledAt?: Date | null;
+    status?: 'paid' | 'in_progress' | 'completed' | 'no_show' | 'refunded';
+    startedAt?: Date | null;
+    completedAt?: Date | null;
+    checkInCode?: string;
+    checkedInAt?: Date | null;
     platformFee?: number;
     vendorPayout?: number;
     refundedAt?: Date | null;

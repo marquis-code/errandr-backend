@@ -40,7 +40,25 @@ export class ConsultationsController {
 
   @Post(':id/book')
   @ApiOperation({ summary: 'Pay for and start a consultation' })
-  book(@Req() req: any, @Param('id') id: string) {
-    return this.service.book(req.user._id.toString(), id);
+  book(@Req() req: any, @Param('id') id: string, @Body() body: { scheduledAt?: string }) {
+    return this.service.book(req.user._id.toString(), id, body?.scheduledAt);
+  }
+
+  @Post(':conversationId/start')
+  @ApiOperation({ summary: 'Pharmacist opens a call or in-person session' })
+  start(@Req() req: any, @Param('conversationId') conversationId: string) {
+    return this.service.start(req.user._id.toString(), conversationId);
+  }
+
+  @Post(':conversationId/complete')
+  @ApiOperation({ summary: 'Pharmacist closes a consultation session' })
+  complete(@Req() req: any, @Param('conversationId') conversationId: string) {
+    return this.service.complete(req.user._id.toString(), conversationId);
+  }
+
+  @Post(':conversationId/check-in')
+  @ApiOperation({ summary: 'Student checks in at the pharmacy with their code' })
+  checkIn(@Req() req: any, @Param('conversationId') conversationId: string, @Body() body: { code: string }) {
+    return this.service.checkIn(req.user._id.toString(), conversationId, body?.code);
   }
 }

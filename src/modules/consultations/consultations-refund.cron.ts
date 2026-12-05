@@ -40,11 +40,25 @@ export class ConsultationsRefundCron {
         .exec();
 
       for (const conversation of candidates) {
-        const paidAt = new Date(conversation.consultation.paidAt).getTime();
-        const answered = (conversation.messages || []).some(
-          (m: any) => m.sender === 'pharmacist' && new Date(m.at || 0).getTime() >= paidAt,
-        );
-        if (answered) continue;
+        const c = conversation.consultation;
+        const paidAt = new Date(c.paidAt).getTime();
+
+        /*
+         * A call or a visit is judged by whether the session ever started, not by whether anyone typed. If the scheduled time passed by two hours and
+         * the pharmacist never opened the session, the slot was missed and the fee goes back.
+         */
+        if (c.mode && c.mode !== 'chat') {
+          const scheduled = c.scheduledAt ? new Date(c.scheduledAt).getTime() : 0;
+          const neverStarted = !c.startedAt;
+          const slotMissed = scheduled && Date.now() > scheduled + 2 * 60 * 60 * 1000;
+          if (!neverStarted || !slotMissed) continue;
+          c.status = 'no_show';
+        } else {
+          const answered = (conversation.messages || []).some(
+            (m: any) => m.sender === 'pharmacist' && new Date(m.at || 0).getTime() >= paidAt,
+          );
+          if (answered) continue;
+        }
 
         const amount = Number(conversation.consultation.amount) || 0;
         try {
@@ -64,7 +78,9 @@ export class ConsultationsRefundCron {
         conversation.messages.push({
           sender: 'bot',
           senderName: 'Errander',
-          body: `No pharmacist replied within the ${conversation.consultation.minutes}-minute window, so ₦${amount.toLocaleString()} has been refunded to your wallet.`,
+          body: conversation.consultation.mode && conversation.consultation.mode !== 'chat'
+            ? `The scheduled ${conversation.consultation.mode === 'call' ? 'call' : 'visit'} was never opened by the pharmacy, so ₦${amount.toLocaleString()} has been refunded to your wallet.`
+            : `No pharmacist replied within the ${conversation.consultation.minutes}-minute window, so ₦${amount.toLocaleString()} has been refunded to your wallet.`,
           at: now,
         });
         conversation.consultation.refundedAt = now;

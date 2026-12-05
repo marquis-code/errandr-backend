@@ -114,7 +114,57 @@ export class ConsultationsService {
    * The wallet is debited before the thread exists, so a consultation cannot be opened on credit. Free offerings still create the thread
    * with amount 0 — a pharmacy that uses consulting as a service should not be forced to charge.
    */
-  async book(customerId: string, offeringId: string) {
+  private async conversationForVendor(ownerId: string, conversationId: string) {
+    const vendor = await this.vendorOf(ownerId);
+    const conversation = await this.conversationModel.findOne({ _id: conversationId, vendor: (vendor as any)._id });
+    if (!conversation) throw new NotFoundException('Consultation not found');
+    return conversation;
+  }
+
+  /** The pharmacist opens the session — this is the timestamp that proves the call or visit happened. */
+  async start(ownerId: string, conversationId: string) {
+    const conversation: any = await this.conversationForVendor(ownerId, conversationId);
+    if (!conversation.consultation) throw new BadRequestException('This thread is not a consultation');
+    if (['completed', 'no_show', 'refunded'].includes(conversation.consultation.status)) {
+      throw new BadRequestException('This consultation is already closed');
+    }
+    if (conversation.consultation.status === 'in_progress') return conversation;
+
+    conversation.consultation.status = 'in_progress';
+    conversation.consultation.startedAt = new Date();
+    await conversation.save();
+    return conversation;
+  }
+
+  /** Closing the session is what marks the time as delivered. */
+  async complete(ownerId: string, conversationId: string) {
+    const conversation: any = await this.conversationForVendor(ownerId, conversationId);
+    if (!conversation.consultation) throw new BadRequestException('This thread is not a consultation');
+    conversation.consultation.status = 'completed';
+    conversation.consultation.completedAt = new Date();
+    if (!conversation.consultation.startedAt) conversation.consultation.startedAt = new Date();
+    conversation.status = 'closed';
+    await conversation.save();
+    return conversation;
+  }
+
+  /** In person: the student shows the code, the pharmacy records the arrival. */
+  async checkIn(customerId: string, conversationId: string, code: string) {
+    const conversation: any = await this.conversationModel.findOne({ _id: conversationId, customer: new Types.ObjectId(customerId) });
+    if (!conversation) throw new NotFoundException('Consultation not found');
+    if (!conversation.consultation) throw new BadRequestException('This thread is not a consultation');
+    if (conversation.consultation.mode !== 'in_person') throw new BadRequestException('Only in-person consultations are checked in');
+    if (String(conversation.consultation.checkInCode) !== String(code || '').trim()) {
+      throw new BadRequestException('That check-in code does not match');
+    }
+    conversation.consultation.checkedInAt = new Date();
+    if (conversation.consultation.status === 'paid') conversation.consultation.status = 'in_progress';
+    if (!conversation.consultation.startedAt) conversation.consultation.startedAt = new Date();
+    await conversation.save();
+    return conversation;
+  }
+
+  async book(customerId: string, offeringId: string, scheduledAtInput?: string) {
     const offering = await this.offeringModel.findById(offeringId).lean().exec();
     if (!offering || !offering.isActive) throw new NotFoundException('This consultation is not available');
 
@@ -144,6 +194,28 @@ export class ConsultationsService {
     }
 
     const now = new Date();
+    const mode = ((offering as any).mode || 'chat') as 'chat' | 'call' | 'in_person';
+
+    /*
+     * A call or an in-person visit happens at a time, in a place. A chat does not.
+     *
+     * Tracking is not the same as charging: the fee is taken at booking for all three, but a scheduled consultation carries a time, a status and — for
+     * in-person — a four-digit check-in code the student shows at the counter, which is how the pharmacy records that the person actually arrived.
+     */
+    let scheduledAt: Date | null = null;
+    if (mode !== 'chat') {
+      const parsed = scheduledAtInput ? new Date(scheduledAtInput) : null;
+      if (!parsed || Number.isNaN(parsed.getTime())) {
+        throw new BadRequestException('Choose a date and time for a call or in-person consultation');
+      }
+      const horizon = new Date(now.getTime() + 14 * 24 * 60 * 60 * 1000);
+      if (parsed.getTime() < now.getTime() - 5 * 60 * 1000 || parsed.getTime() > horizon.getTime()) {
+        throw new BadRequestException('Pick a time between now and two weeks ahead');
+      }
+      scheduledAt = parsed;
+    }
+
+    const checkInCode = mode === 'in_person' ? String(Math.floor(1000 + Math.random() * 9000)) : '';
     const expiresAt = new Date(now.getTime() + Number((offering as any).durationMinutes) * 60 * 1000);
 
     /*
@@ -189,6 +261,10 @@ export class ConsultationsService {
         amount,
         paidAt: now,
         expiresAt,
+        mode,
+        scheduledAt,
+        status: 'paid',
+        checkInCode,
         platformFee,
         vendorPayout,
       },
@@ -196,9 +272,11 @@ export class ConsultationsService {
         {
           sender: 'bot',
           senderName: 'Errander',
-          body: amount > 0
-            ? `Paid consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes. A pharmacist has been notified and the window closes at ${expiresAt.toLocaleTimeString()}.`
-            : `Consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes. A pharmacist has been notified.`,
+          body: mode === 'chat'
+            ? (amount > 0
+              ? `Paid consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes. A pharmacist has been notified and the window closes at ${expiresAt.toLocaleTimeString()}.`
+              : `Consultation started: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes.`)
+            : `${mode === 'call' ? 'Call' : 'In-person visit'} booked: ${(offering as any).title} · ${(offering as any).durationMinutes} minutes on ${scheduledAt!.toLocaleString()}.${checkInCode ? ` Check-in code: ${checkInCode}.` : ''}`,
           at: now,
         },
       ],
