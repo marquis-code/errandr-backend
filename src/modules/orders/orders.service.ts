@@ -3280,6 +3280,7 @@ export class OrdersService {
     adjustments: Array<{ index?: number; name?: string; quantity?: number }>,
     actorId?: string,
     refundOverride?: number,
+    vendorAmountOverride?: number,
   ): Promise<any> {
     const order: any = await this.orderModel.findById(orderId).populate('vendor', 'storeName owner').exec();
     if (!order) throw new NotFoundException('Order not found');
@@ -3328,9 +3329,22 @@ export class OrdersService {
       order.items = cleanLines(order.items || []);
     }
 
-    // Vendor share follows what was actually supplied, in proportion to the subtotal.
-    const vendorRatio = subtotalBefore > 0 ? vendorShareBefore / subtotalBefore : 1;
-    const removedVendorShare = Math.min(vendorShareBefore, Math.round(removedValue * vendorRatio));
+    /*
+     * Vendor share follows what was actually supplied — and the pack fee is not part of the item ratio.
+     *
+     * The pharmacy keeps 100% of packaging, so folding it into the proportion would claw back part of a fee it earned. The ratio is taken over the *item* portion
+     * only, and the result is floored at the packaging fee whenever anything was still supplied: jollof + fried rice + pack fee is what this shop should hold.
+     */
+    const packaging = Math.max(0, Number((order as any).packagingFee) || 0);
+    const itemsSubtotalBefore = Math.max(0, subtotalBefore - packaging);
+    const vendorItemsBefore = Math.max(0, vendorShareBefore - packaging);
+    const vendorRatio = itemsSubtotalBefore > 0 ? vendorItemsBefore / itemsSubtotalBefore : 1;
+    const removedVendorShareRaw = Math.round(removedValue * vendorRatio);
+    const itemsRemain = lines.some((l: any) => (Number(l.quantity) || 0) > 0);
+    const removedVendorShare = Math.min(
+      vendorShareBefore,
+      Math.max(0, Math.min(removedVendorShareRaw, vendorShareBefore - (itemsRemain ? packaging : 0))),
+    );
 
     /*
      * The customer is refunded what they were charged for those lines. That is normally the line prices, but an operator who has the receipt in front of them can
@@ -3341,10 +3355,18 @@ export class OrdersService {
     const subtotalAfter = Math.max(0, subtotalBefore - removedValue);
     order.subtotal = subtotalAfter;
     order.total = Math.max(0, (Number(order.total) || 0) - refundValue);
-    order.vendorShare = Math.max(0, vendorShareBefore - removedVendorShare);
+    /*
+     * An operator who knows the shop's correct figure can state it. That is the case here: jollof + fried rice + pack fee is ₦550 and no ratio should be allowed to
+     * arrive somewhere else because of how the order was booked.
+     */
+    const vendorAfter = vendorAmountOverride !== undefined && vendorAmountOverride !== null
+      ? Math.max(0, Math.min(vendorShareBefore, Math.round(vendorAmountOverride)))
+      : Math.max(0, vendorShareBefore - removedVendorShare);
+    const vendorReduction = vendorShareBefore - vendorAfter;
+    order.vendorShare = vendorAfter;
     order.unavailableAdjustments = [
       ...(order.unavailableAdjustments || []),
-      { at: new Date(), items: removed, refunded: refundValue, itemValue: removedValue, vendorReduction: removedVendorShare, by: actorId || 'system' },
+      { at: new Date(), items: removed, refunded: refundValue, itemValue: removedValue, vendorReduction, by: actorId || 'system' },
     ];
     order.statusHistory.push({
       status: order.status,
@@ -3355,7 +3377,7 @@ export class OrdersService {
     // Has the pharmacy already been paid? A credit transaction against this order is the evidence.
     const vendorOwnerId = String((order.vendor as any)?.owner || '');
     let clawedBack = 0;
-    if (vendorOwnerId && removedVendorShare > 0) {
+    if (vendorOwnerId && vendorReduction > 0) {
       const paid = await (this.orderModel.db as any)
         .collection('transactions')
         .findOne({ order: order._id, type: 'credit' })
@@ -3365,16 +3387,16 @@ export class OrdersService {
         try {
           await this.walletsService.debitWallet(
             vendorOwnerId,
-            removedVendorShare,
+            vendorReduction,
             `Reversal — items unavailable on order #${order.orderNumber}`,
             'refund',
           );
-          clawedBack = removedVendorShare;
+          clawedBack = vendorReduction;
         } catch (error: any) {
           // The vendor's wallet cannot cover it: force the correction so the books match the shelf.
           await this.walletsService
-            .forceDebitWallet(vendorOwnerId, removedVendorShare, `Reversal — items unavailable on order #${order.orderNumber}`)
-            .then(() => { clawedBack = removedVendorShare; })
+            .forceDebitWallet(vendorOwnerId, vendorReduction, `Reversal — items unavailable on order #${order.orderNumber}`)
+            .then(() => { clawedBack = vendorReduction; })
             .catch((e: any) => this.logger.warn(`Vendor clawback failed for #${order.orderNumber}: ${e?.message || e}`));
         }
       }
@@ -3403,7 +3425,7 @@ export class OrdersService {
       await this.notificationsService
         .sendNotification(vendorOwnerId, {
           title: 'Order adjusted',
-          message: `${removed.map((r) => r.name).join(', ')} marked unavailable. Your payout was reduced by ₦${removedVendorShare.toLocaleString()}${clawedBack ? ' and reversed from your wallet' : ''}.`,
+          message: `${removed.map((r) => r.name).join(', ')} marked unavailable. Your payout was reduced by ₦${vendorReduction.toLocaleString()}${clawedBack ? ' and reversed from your wallet' : ''}.`,
           type: 'order_adjustment',
           data: { orderId: String(order._id) },
         } as any)
@@ -3413,7 +3435,8 @@ export class OrdersService {
     return {
       ok: true,
       refunded: refundValue,
-      vendorReduction: removedVendorShare,
+      vendorShare: order.vendorShare,
+      vendorReduction,
       vendorClawedBack: clawedBack,
       subtotal: order.subtotal,
       total: order.total,

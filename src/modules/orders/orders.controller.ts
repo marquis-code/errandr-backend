@@ -32,9 +32,21 @@ export class OrdersController {
   adjustUnavailable(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() body: { adjustments: Array<{ index?: number; name?: string; quantity?: number }>; refundAmount?: number },
+    @Body() body: {
+      adjustments: Array<{ index?: number; name?: string; quantity?: number }>;
+      refundAmount?: number;
+      vendorAmount?: number;
+    },
   ) {
-    return this.ordersService.adjustUnavailableItems(id, body?.adjustments, String(user._id), Number(body?.refundAmount) || 0);
+    return this.ordersService.adjustUnavailableItems(
+      id,
+      body?.adjustments,
+      String(user._id),
+      Number(body?.refundAmount) || 0,
+      body?.vendorAmount === undefined || body?.vendorAmount === null || body?.vendorAmount === ('' as any)
+        ? undefined
+        : Number(body.vendorAmount),
+    );
   }
 
   @Post()
