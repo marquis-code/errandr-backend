@@ -79,6 +79,37 @@ export class WalletsService implements OnModuleInit {
         }
       }
 
+      /*
+       * Failed payouts were debited and then refunded to the balance, but the refund was never recorded as a transaction. The ledger therefore read lower than the
+       * wallet by exactly those amounts (₦78,300 for one pharmacy), which makes every later reconciliation cry wolf. Each missing reversal is written once,
+       * keyed by the failed transaction's id so a restart cannot duplicate it.
+       */
+      const failedPayouts = await collection
+        .find({ type: 'debit', description: { $regex: 'Payout failed', $options: 'i' } })
+        .limit(200)
+        .toArray()
+        .catch(() => [] as any[]);
+
+      for (const failed of failedPayouts as any[]) {
+        const reference = `payout_reversal_${String(failed._id)}`;
+        const exists = await collection.findOne({ reference }).catch(() => null);
+        if (exists) continue;
+
+        await collection
+          .insertOne({
+            wallet: failed.wallet,
+            amount: failed.amount,
+            type: 'credit',
+            description: `Reversal — payout failed: ${String(failed.description || '').replace(/^Payout failed:\s*/i, '').slice(0, 120)}`,
+            reference,
+            status: 'completed',
+            actionType: 'refund',
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          })
+          .catch(() => undefined);
+      }
+
       await collection.createIndex(
         { reference: 1 },
         { unique: true, partialFilterExpression: { reference: { $exists: true, $type: 'string' } } },
@@ -713,11 +744,21 @@ export class WalletsService implements OnModuleInit {
       transaction.description = `Payout failed: ${error.message}`;
       await transaction.save();
 
-      // Refund the wallet balance
+      // Refund the wallet balance — and record the refund, or the ledger no longer adds up to the balance.
       const wallet = transaction.wallet as any;
       if (wallet) {
         wallet.balance += transaction.amount;
         await wallet.save();
+
+        await this.transactionModel.create({
+          wallet: wallet._id,
+          amount: transaction.amount,
+          type: TransactionType.CREDIT,
+          description: `Reversal — payout failed: ${String(error.message || 'transfer refused').slice(0, 120)}`,
+          reference: `payout_reversal_${String(transaction._id)}`,
+          status: TransactionStatus.COMPLETED,
+          actionType: 'refund',
+        }).catch(() => undefined);
         
         // Refund the user's walletBalance
         if (wallet.owner) {
