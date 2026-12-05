@@ -318,6 +318,26 @@ export class Order extends Document {
   @Prop({ type: Boolean, default: false })
   platformBuys?: boolean;
 
+  /** The platform's own fee for handling a hosted-store purchase. */
+  @Prop({ type: Number, default: 0 })
+  hostedStoreFee?: number;
+
+  /** The ninja's fee for a hosted-store trip, proposed by them and accepted by the customer. */
+  @Prop({
+    type: {
+      amount: Number,
+      status: { type: String, enum: ['pending', 'accepted', 'rejected'], default: 'pending' },
+      proposedAt: Date,
+      respondedAt: Date,
+    },
+  })
+  erranderFeeProposal?: {
+    amount: number;
+    status: 'pending' | 'accepted' | 'rejected';
+    proposedAt?: Date;
+    respondedAt?: Date;
+  };
+
   /** Money held for the shop, and the account the rider was told to pay. */
   @Prop({ type: Number, default: 0 })
   storeCostReserve?: number;

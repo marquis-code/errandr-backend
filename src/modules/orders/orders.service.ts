@@ -1695,7 +1695,22 @@ export class OrdersService {
       }
     }
 
-    const total = subtotal + deliveryFee + serviceFee + packagingFee + platformProcessingFee - discount;
+    /*
+     * Hosted stores have no vendor commission to earn from, so the platform's cut is its own configured fee. Read at order time — the admin can change it without a deploy.
+     */
+    let hostedStoreFee = 0;
+    if (platformBuys) {
+      const hostedSetting = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
+      const hostedValue = (hostedSetting as any)?.value || {};
+      const feeType = hostedValue.hostedStoreFeeType === 'percentage' ? 'percentage' : 'flat';
+      const feeValue = Math.max(0, Number(hostedValue.hostedStoreFeeValue ?? 300) || 0);
+      hostedStoreFee = feeType === 'percentage'
+        ? Math.round((subtotal * Math.min(100, feeValue)) / 100)
+        : feeValue;
+      platformShare += hostedStoreFee;
+    }
+
+    const total = subtotal + deliveryFee + serviceFee + packagingFee + platformProcessingFee - discount + hostedStoreFee;
 
     // Optional Paystack verification if reference is passed (e.g., from some legacy flows)
     let paymentVerified = false;
@@ -1756,6 +1771,7 @@ export class OrdersService {
       vendorShare,
       platformBuys,
       storeCostReserve: platformBuys ? Math.max(0, Number(subtotal) || 0) : 0,
+      hostedStoreFee,
       foodMarkupPercentage: markupPct,
       serviceFee,
       platformProcessingFee,
@@ -4406,71 +4422,119 @@ export class OrdersService {
    * The customer already paid the platform, so this is not new money — it moves the held reserve to the person who will stand at the counter and transfer it to the shop.
    * The rider records the shop's account first, because that is the account the money is going to, and the release is refused without it.
    */
-  async requestStoreFunds(
-    orderId: string,
-    riderUserId: string,
-    account: { bankName: string; accountNumber: string; accountName: string },
-  ): Promise<any> {
+  /** The ninja names their fee for a hosted-store trip. The customer accepts or declines before any money moves. */
+  async proposeHostedFee(orderId: string, riderUserId: string, amount: number): Promise<any> {
     const order: any = await this.orderModel.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
-    if (!order.platformBuys) throw new BadRequestException('This order is paid to the store directly, not to the rider');
+    if (!order.platformBuys) throw new BadRequestException('This order is not a hosted-store trip');
+    if (Number(amount) <= 0) throw new BadRequestException('Enter the fee you are asking for');
+    if (order.erranderFeeProposal?.status === 'accepted') throw new BadRequestException('The fee is already agreed');
 
     const errander: any = await this.erranderModel.findOne({ user: new Types.ObjectId(riderUserId) }).select('_id').lean().exec();
     const assignedId = String(order.errander?._id || order.errander || '');
-    const riderProfileId = String(errander?._id || '');
-    if (!assignedId || (assignedId !== String(riderUserId) && assignedId !== riderProfileId)) {
-      throw new BadRequestException('Only the assigned ninja can request this money');
+    if (!assignedId || (assignedId !== String(riderUserId) && assignedId !== String(errander?._id || ''))) {
+      throw new BadRequestException('Only the assigned ninja can propose a fee');
     }
 
-    const bankName = String(account?.bankName || '').trim();
-    const accountNumber = String(account?.accountNumber || '').replace(/\s+/g, '');
-    const accountName = String(account?.accountName || '').trim();
-    if (!bankName || accountNumber.length < 8 || !accountName) {
-      throw new BadRequestException('Enter the bank, account number and account name you are paying');
-    }
-
-    if (order.storeTransfer?.releasedAt) {
-      throw new BadRequestException('These funds have already been released for this order');
-    }
-
-    const amount = Math.max(0, Number(order.storeCostReserve) || Number(order.subtotal) || 0);
-    if (amount <= 0) throw new BadRequestException('Nothing to release on this order');
-
-    await this.walletsService.creditWallet(
-      riderUserId,
-      amount,
-      `Store purchase float — order #${order.orderNumber}`,
-      String(order._id),
-      `store_release_${String(order._id)}`,
-      'order',
-    );
-
-    const now = new Date();
-    order.storeTransfer = {
-      bankName,
-      accountNumber,
-      accountName,
-      amount,
-      requestedAt: order.storeTransfer?.requestedAt || now,
-      releasedAt: now,
-    };
-    order.statusHistory.push({
-      status: order.status,
-      timestamp: now,
-      note: `₦${amount.toLocaleString()} released to the ninja to pay ${bankName} · ${accountMask(accountNumber)}`,
-    });
+    order.erranderFeeProposal = { amount: Math.round(Number(amount)), status: 'pending', proposedAt: new Date() };
     await order.save();
 
-    await this.notificationsService
-      .sendNotification(riderUserId, {
-        title: 'Store money released',
-        message: `₦${amount.toLocaleString()} is in your wallet. Pay ${accountName} (${bankName} · ${accountMask(accountNumber)}) and upload the receipt.`,
-        type: 'store_funds',
-        data: { orderId: String(order._id) },
-      } as any)
-      .catch(() => undefined);
+    const customerId = String(order.customer?._id || order.customer || '');
+    await this.notificationsService.sendNotification(customerId, {
+      title: 'Your ninja proposed a fee',
+      message: `N${Math.round(Number(amount)).toLocaleString()} to collect and pay this store. Accept to continue.`,
+      type: 'hosted_fee_proposal',
+      data: { orderId: String(order._id), amount: Math.round(Number(amount)) },
+    } as any).catch(() => undefined);
 
-    return { ok: true, amount, account: order.storeTransfer };
+    return { ok: true, proposal: order.erranderFeeProposal };
+  }
+
+  /** The customer answers the proposal; accepting locks the ninja's fee into the order total. */
+  async respondHostedFee(orderId: string, customerId: string, accept: boolean): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId);
+    if (!order) throw new NotFoundException('Order not found');
+    if (String(order.customer?._id || order.customer) !== String(customerId)) throw new BadRequestException('Not your order');
+    if (order.erranderFeeProposal?.status !== 'pending') throw new BadRequestException('There is no fee waiting for an answer');
+
+    const amount = Number(order.erranderFeeProposal.amount) || 0;
+    order.erranderFeeProposal.status = accept ? 'accepted' : 'rejected';
+    order.erranderFeeProposal.respondedAt = new Date();
+
+    if (accept) {
+      order.deliveryFee = amount;
+      order.erranderPayout = amount;
+      order.total = Math.max(0, Number(order.total) || 0) + amount;
+      order.statusHistory.push({ status: order.status, timestamp: new Date(), note: `Ninja fee agreed at N${amount.toLocaleString()}` });
+    }
+
+    await order.save();
+
+    if (order.errander) {
+      const erranderDoc: any = await this.erranderModel.findById(order.errander).select('user').lean().exec();
+      if (erranderDoc?.user) {
+        await this.notificationsService.sendNotification(String(erranderDoc.user), {
+          title: accept ? 'Fee accepted' : 'Fee declined',
+          message: accept
+            ? `N${amount.toLocaleString()} agreed for #${order.orderNumber}. Head to the store.`
+            : `The customer declined N${amount.toLocaleString()} for #${order.orderNumber}. Propose another fee.`,
+          type: 'hosted_fee_response',
+          data: { orderId: String(order._id) },
+        } as any).catch(() => undefined);
+      }
+    }
+
+    return { ok: true, status: order.erranderFeeProposal.status, fee: amount };
+  }
+
+  /**
+   * The ninja triggers payment to the shop. The money never enters the ninja's wallet: the platform pays the shop's account directly through Paystack.
+   */
+  async sendStorePayment(
+    orderId: string,
+    riderUserId: string,
+    account: { bankCode: string; bankName: string; accountNumber: string; accountName: string },
+  ): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId);
+    if (!order) throw new NotFoundException('Order not found');
+    if (!order.platformBuys) throw new BadRequestException('This order is not a hosted-store trip');
+
+    const errander: any = await this.erranderModel.findOne({ user: new Types.ObjectId(riderUserId) }).select('_id').lean().exec();
+    const assignedId = String(order.errander?._id || order.errander || '');
+    if (!assignedId || (assignedId !== String(riderUserId) && assignedId !== String(errander?._id || ''))) {
+      throw new BadRequestException('Only the assigned ninja can pay this store');
+    }
+    if (order.storeTransfer?.reference) throw new BadRequestException('The store has already been paid for this order');
+    if (order.erranderFeeProposal?.status !== 'accepted') throw new BadRequestException('Agree the ninja fee with the customer before paying the store');
+
+    const bankCode = String(account?.bankCode || '').trim();
+    const accountNumber = String(account?.accountNumber || '').replace(/\s+/g, '');
+    const accountName = String(account?.accountName || '').trim();
+    if (!bankCode || accountNumber.length < 10 || !accountName) throw new BadRequestException('Enter the bank, a valid account number and the account name');
+
+    const amount = Math.max(0, Number(order.storeCostReserve) || 0);
+    if (amount <= 0) throw new BadRequestException('Nothing to pay on this order');
+
+    const recipient: any = await this.paystackService.createTransferRecipient({
+      name: accountName,
+      account_number: accountNumber,
+      bank_code: bankCode,
+    });
+
+    const reference = `hosted_${String(order._id)}_${Date.now().toString(36)}`;
+    await this.paystackService.initiateTransfer({
+      amount,
+      reference,
+      recipient: recipient?.recipient_code,
+      reason: `Payment to ${accountName} for order #${order.orderNumber}`,
+    });
+
+    const now = new Date();
+    order.storeTransfer = { bankName: String(account.bankName || ''), accountNumber, accountName, amount, requestedAt: now, releasedAt: now, reference, status: 'sent' } as any;
+    order.statusHistory.push({ status: order.status, timestamp: now, note: `N${amount.toLocaleString()} sent to ${accountName} (${accountMask(accountNumber)})` });
+    await order.save();
+
+    return { ok: true, amount, reference, accountName };
   }
 
   async requestCustomTopup(orderId: string, erranderId: string, amount: number): Promise<Order> {

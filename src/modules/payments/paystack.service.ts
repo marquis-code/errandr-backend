@@ -186,6 +186,20 @@ export class PaystackService {
     }
   }
 
+  /** Banks Paystack can pay, so the app offers real bank codes instead of free text. */
+  async listBanks() {
+    try {
+      const response = await axios.get(`${this.baseUrl}/bank?currency=NGN`, {
+        headers: { Authorization: `Bearer ${this.secretKey}` },
+        httpsAgent: this.httpsAgent,
+      } as any);
+      return (response.data as any)?.data || [];
+    } catch (error: any) {
+      this.logger.error('Paystack bank list error:', error.response?.data || error.message);
+      return [];
+    }
+  }
+
   async createTransferRecipient(data: {
     name: string;
     account_number: string;

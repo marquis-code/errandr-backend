@@ -504,16 +504,32 @@ async getMyVendorOrders(
   }
 
   
-  @Post(':id/store-funds')
+  @Post(':id/hosted-fee/propose')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
-  @ApiOperation({ summary: 'Ninja: release the shop money to my wallet, recording the account I will pay' })
-  requestStoreFunds(
+  @ApiOperation({ summary: 'Ninja: propose my fee for a hosted-store trip' })
+  proposeHostedFee(@CurrentUser() user: User, @Param('id') id: string, @Body() body: { amount: number }) {
+    return this.ordersService.proposeHostedFee(id, String(user._id), Number(body?.amount));
+  }
+
+  @Post(':id/hosted-fee/respond')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Customer: accept or decline the ninja fee' })
+  respondHostedFee(@CurrentUser() user: User, @Param('id') id: string, @Body() body: { accept: boolean }) {
+    return this.ordersService.respondHostedFee(id, String(user._id), !!body?.accept);
+  }
+
+  @Post(':id/store-payment')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Ninja: pay the hosted store directly from platform funds' })
+  sendStorePayment(
     @CurrentUser() user: User,
     @Param('id') id: string,
-    @Body() body: { bankName: string; accountNumber: string; accountName: string },
+    @Body() body: { bankCode: string; bankName: string; accountNumber: string; accountName: string },
   ) {
-    return this.ordersService.requestStoreFunds(id, String(user._id), body);
+    return this.ordersService.sendStorePayment(id, String(user._id), body);
   }
 
   @Post(':id/custom/topup/request')
