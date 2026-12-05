@@ -314,6 +314,10 @@ export class Order extends Document {
     },
     default: { status: 'not_required' },
   })
+  /** Record of items removed because the shop could not supply them, with the money consequence. */
+  @Prop({ type: Array, default: [] })
+  unavailableAdjustments?: any[];
+
   /** Stock is deducted once, when the order is paid — not when it is created. */
   @Prop({ type: Boolean, default: false })
   stockDeducted?: boolean;

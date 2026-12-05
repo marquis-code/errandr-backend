@@ -3267,6 +3267,152 @@ export class OrdersService {
     }, 'findById');
   }
 
+  /**
+   * Correct the money when part of an order could not be supplied.
+   *
+   * A rider who cannot buy two items must not leave the customer paying for them, and the pharmacy must not be paid for stock it never handed over. This is the one
+   * operation that keeps the three numbers honest at once: customer refunded, vendor share reduced, platform share left alone (the platform still did its work).
+   *
+   * If the vendor has already been credited, the difference is taken back from their wallet rather than silently swallowed.
+   */
+  async adjustUnavailableItems(
+    orderId: string,
+    adjustments: Array<{ index?: number; name?: string; quantity?: number }>,
+    actorId?: string,
+  ): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId).populate('vendor', 'storeName owner').exec();
+    if (!order) throw new NotFoundException('Order not found');
+    if (!Array.isArray(adjustments) || !adjustments.length) {
+      throw new BadRequestException('Say which items were unavailable');
+    }
+
+    const isPackOrder = Array.isArray(order.packs) && order.packs.length > 0;
+    const lines: any[] = isPackOrder ? order.packs.flatMap((pack: any) => pack.items || []) : (order.items || []);
+    if (!lines.length) throw new BadRequestException('This order has no item lines to adjust');
+
+    const subtotalBefore = Number(order.subtotal) || 0;
+    const vendorShareBefore = Number(order.vendorShare) || 0;
+    let removedValue = 0;
+    const removed: Array<{ name: string; quantity: number; value: number }> = [];
+
+    for (const adjustment of adjustments) {
+      const line = typeof adjustment.index === 'number'
+        ? lines[adjustment.index]
+        : lines.find((l: any) => String(l.name || '').toLowerCase() === String(adjustment.name || '').toLowerCase());
+      if (!line) continue;
+
+      const available = Math.max(0, Number(line.quantity) || 0);
+      const qty = Math.min(available, Math.max(1, Number(adjustment.quantity) || available));
+      if (!qty) continue;
+
+      const unitPrice = Number(line.price) || 0;
+      const value = unitPrice * qty;
+      removedValue += value;
+      removed.push({ name: String(line.name || 'Item'), quantity: qty, value });
+
+      line.quantity = available - qty;
+    }
+
+    if (!removed.length || removedValue <= 0) {
+      throw new BadRequestException('Nothing to adjust: those items are not on this order');
+    }
+
+    // Drop lines that are now empty so the order reads what was actually supplied.
+    const cleanLines = (items: any[]) => items.filter((l: any) => (Number(l.quantity) || 0) > 0);
+    if (isPackOrder) {
+      order.packs.forEach((pack: any) => { pack.items = cleanLines(pack.items || []); });
+      order.packs = order.packs.filter((pack: any) => pack.items.length > 0);
+      order.items = order.packs.flatMap((pack: any) => pack.items);
+    } else {
+      order.items = cleanLines(order.items || []);
+    }
+
+    // Vendor share follows what was actually supplied, in proportion to the subtotal.
+    const vendorRatio = subtotalBefore > 0 ? vendorShareBefore / subtotalBefore : 1;
+    const removedVendorShare = Math.min(vendorShareBefore, Math.round(removedValue * vendorRatio));
+
+    const subtotalAfter = Math.max(0, subtotalBefore - removedValue);
+    order.subtotal = subtotalAfter;
+    order.total = Math.max(0, (Number(order.total) || 0) - removedValue);
+    order.vendorShare = Math.max(0, vendorShareBefore - removedVendorShare);
+    order.unavailableAdjustments = [
+      ...(order.unavailableAdjustments || []),
+      { at: new Date(), items: removed, refunded: removedValue, vendorReduction: removedVendorShare, by: actorId || 'system' },
+    ];
+    order.statusHistory.push({
+      status: order.status,
+      timestamp: new Date(),
+      note: `Unavailable items removed: ${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')}. ₦${removedValue.toLocaleString()} refunded.`,
+    });
+
+    // Has the pharmacy already been paid? A credit transaction against this order is the evidence.
+    const vendorOwnerId = String((order.vendor as any)?.owner || '');
+    let clawedBack = 0;
+    if (vendorOwnerId && removedVendorShare > 0) {
+      const paid = await (this.orderModel.db as any)
+        .collection('transactions')
+        .findOne({ order: order._id, type: 'credit' })
+        .catch(() => null);
+
+      if (paid) {
+        try {
+          await this.walletsService.debitWallet(
+            vendorOwnerId,
+            removedVendorShare,
+            `Reversal — items unavailable on order #${order.orderNumber}`,
+            'refund',
+          );
+          clawedBack = removedVendorShare;
+        } catch (error: any) {
+          // The vendor's wallet cannot cover it: force the correction so the books match the shelf.
+          await this.walletsService
+            .forceDebitWallet(vendorOwnerId, removedVendorShare, `Reversal — items unavailable on order #${order.orderNumber}`)
+            .then(() => { clawedBack = removedVendorShare; })
+            .catch((e: any) => this.logger.warn(`Vendor clawback failed for #${order.orderNumber}: ${e?.message || e}`));
+        }
+      }
+    }
+
+    await order.save();
+
+    // The customer is made whole for what did not arrive, in their wallet.
+    const customerId = String((order.customer as any)?._id || order.customer || '');
+    if (customerId && removedValue > 0) {
+      await this.walletsService
+        .creditWallet(customerId, removedValue, `Refund — items unavailable on order #${order.orderNumber}`, String(order._id), `unavailable_${order.orderNumber}`)
+        .catch((e: any) => this.logger.warn(`Customer refund failed for #${order.orderNumber}: ${e?.message || e}`));
+    }
+
+    await this.notificationsService
+      .sendNotification(customerId, {
+        title: 'Some items were unavailable',
+        message: `${removed.map((r) => `${r.quantity}× ${r.name}`).join(', ')} could not be supplied. ₦${removedValue.toLocaleString()} has been refunded to your wallet.`,
+        type: 'order_adjustment',
+        data: { orderId: String(order._id) },
+      } as any)
+      .catch(() => undefined);
+
+    if (vendorOwnerId) {
+      await this.notificationsService
+        .sendNotification(vendorOwnerId, {
+          title: 'Order adjusted',
+          message: `${removed.map((r) => r.name).join(', ')} marked unavailable. Your payout was reduced by ₦${removedVendorShare.toLocaleString()}${clawedBack ? ' and reversed from your wallet' : ''}.`,
+          type: 'order_adjustment',
+          data: { orderId: String(order._id) },
+        } as any)
+        .catch(() => undefined);
+    }
+
+    return {
+      ok: true,
+      refunded: removedValue,
+      vendorReduction: removedVendorShare,
+      vendorClawedBack: clawedBack,
+      subtotal: order.subtotal,
+      total: order.total,
+    };
+  }
+
   async processVendorPayout(order: Order): Promise<void> {
     const fullOrder = await this.orderModel.findById(order._id)
       .populate({

@@ -24,6 +24,19 @@ export class OrdersController {
     return this.ordersService.preflight((user._id as unknown) as string, body);
   }
 
+  @Post(':id/adjust-unavailable')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Remove items a shop could not supply, refund the customer and reduce the vendor payout' })
+  adjustUnavailable(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { adjustments: Array<{ index?: number; name?: string; quantity?: number }> },
+  ) {
+    return this.ordersService.adjustUnavailableItems(id, body?.adjustments, String(user._id));
+  }
+
   @Post()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
