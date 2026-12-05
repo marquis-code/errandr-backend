@@ -48,6 +48,7 @@ export class ProductsService {
   // ── Products ──
 
   async create(vendorId: string, data: Partial<Product>): Promise<Product> {
+    data = this.syncPackStock(data as any) as Partial<Product>;
     if (!Types.ObjectId.isValid(vendorId)) {
       throw new NotFoundException('Invalid vendor ID');
     }
@@ -66,6 +67,7 @@ export class ProductsService {
   }
 
   async createForOwner(ownerId: string, data: Partial<Product>): Promise<Product> {
+    data = this.syncPackStock(data as any) as Partial<Product>;
     const vendor = await this.vendorsService.findByOwner(ownerId);
     
     if (!data.globalProductId) {
@@ -453,7 +455,23 @@ export class ProductsService {
     return this.applyMarkupToProduct(product, factor);
   }
 
+
+  /**
+   * Keep the pack count in step with the base-unit count.
+   *
+   * The storefront and older code still ask "how many packs are left"; the pharmacy counts tablets. One derived value, written on save, so both
+   * are true and neither has to be maintained by hand.
+   */
+  private syncPackStock<T extends { stockUnits?: number | null; unitsPerPack?: number; stockQuantity?: number }>(data: T): T {
+    if (data?.stockUnits === null || data?.stockUnits === undefined) return data;
+    const units = Number(data.stockUnits);
+    if (!Number.isFinite(units) || units < 0) return data;
+    const perPack = Math.max(1, Number(data.unitsPerPack) || 1);
+    return { ...data, stockQuantity: Math.floor(units / perPack) };
+  }
+
   async update(id: string, data: Partial<Product>): Promise<Product> {
+    data = this.syncPackStock(data as any) as Partial<Product>;
     // Prevent overriding read-only/critical fields
     delete data._id;
     delete data.vendor;

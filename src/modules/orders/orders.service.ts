@@ -740,6 +740,23 @@ export class OrdersService {
       });
     }
 
+    // The pharmacy's own minimum loose count, so the checkout says it before the order is attempted.
+    const preflightLines = (data?.packs || []).flatMap((pack: any) => pack.items || []).concat(data?.items || []);
+    preflightLines.forEach((line: any) => {
+      if (String(line.unit || 'pack') === 'pack') return;
+      const pData: any = products.find((p: any) => String(p._id) === String(line.product || line.productId));
+      if (!pData) return;
+      const minimum = Math.max(1, Number(pData.minLooseQty) || 1);
+      if (Number(line.quantity) < minimum) {
+        const unit = String(pData.looseUnitLabel || pData.saleUnit || 'unit');
+        issues.push({
+          code: 'loose_minimum',
+          productId: String(pData._id),
+          message: `${pData.name} is sold loose in multiples of ${minimum} ${unit}s at this pharmacy.`,
+        });
+      }
+    });
+
     const ageGated = products.filter((p: any) => Number(p.minimumAge) > 0);
     if (ageGated.length > 0) {
       const customer = await this.userModel.findById(customerId).select('dateOfBirth').lean().exec();
@@ -1016,10 +1033,11 @@ export class OrdersService {
     let allProductIds: Types.ObjectId[] = [];
 
     /*
-     * Stock is kept in packs; a loose sale consumes a fraction of one.
+     * Stock in base units, not packs.
      *
-     * Selling 5 tablets from a 20-tablet pack takes 25% of a pack. The counter is floor-safe rather than exact: we deduct the packs a sale
-     * cannot avoid using, so the shelf never claims stock that has been partly sold. -1 means unlimited and is left alone.
+     * A pack of 20 is 20 tablets. Selling five leaves fifteen on the shelf, which is what a real counter does and what a pharmacy counting its
+     * stock expects. Legacy rows that only have stockQuantity are converted on the first sale rather than migrated in a batch, so nothing has to
+     * be run against the database before this goes live.
      */
     const consumeStock = async (itemsForStock: any[]) => {
       const pharmacy = String((vendor as any).category || '').toLowerCase() === 'pharmacy';
@@ -1028,16 +1046,49 @@ export class OrdersService {
       for (const item of itemsForStock) {
         const productId = item.productId || item.product;
         const pData: any = productMap[String(productId)];
-        if (!pData || Number(pData.stockQuantity) < 0) continue;
+        if (!pData) continue;
 
-        const quantity = Number(item.quantity) || 1;
         const unit = String(item.unit || pData.saleUnit || 'pack');
         const perPack = Math.max(1, Number(pData.unitsPerPack) || 1);
-        const packs = unit === 'pack' || unit === String(pData.saleUnit) ? quantity : Math.ceil(quantity / perPack);
+        const quantity = Math.max(1, Number(item.quantity) || 1);
+        const unitsSold = unit === 'pack' ? quantity * perPack : quantity;
 
-        await this.productModel
-          .updateOne({ _id: pData._id, stockQuantity: { $gte: packs } }, { $inc: { stockQuantity: -packs } })
-          .catch(() => undefined);
+        const legacyPacks = Number(pData.stockQuantity);
+        const knownUnits = pData.stockUnits;
+
+        // Legacy: no base-unit figure yet. Convert the shelf once, using the packs that were counted.
+        if (knownUnits === null || knownUnits === undefined) {
+          if (legacyPacks < 0) continue; // unlimited
+          const startingUnits = Math.max(0, legacyPacks * perPack);
+          const converted = await this.productModel.updateOne(
+            { _id: pData._id, $or: [{ stockUnits: null }, { stockUnits: { $exists: false } }] },
+            { $set: { stockUnits: Math.max(0, startingUnits), stockQuantity: Math.floor(Math.max(0, startingUnits) / perPack) } },
+          );
+          if (!converted.modifiedCount) continue; // another sale converted it first; that sale deducted
+          await this.productModel.updateOne(
+            { _id: pData._id, stockUnits: { $gte: unitsSold } },
+            { $inc: { stockUnits: -unitsSold } },
+          );
+          continue;
+        }
+
+        if (knownUnits < 0) continue; // unlimited
+
+        const updated = await this.productModel.updateOne(
+          { _id: pData._id, stockUnits: { $gte: unitsSold } },
+          { $inc: { stockUnits: -unitsSold } },
+        );
+
+        if (updated.modifiedCount) {
+          // Keep the pack count honest for anything still reading stockQuantity.
+          await this.productModel.updateOne(
+            { _id: pData._id },
+            { $set: { stockQuantity: Math.floor(Math.max(0, knownUnits - unitsSold) / perPack) } },
+          );
+          if (unit !== 'pack') {
+            await this.productModel.updateOne({ _id: pData._id }, { $inc: { packsOpened: 1 } }).catch(() => undefined);
+          }
+        }
       }
     };
 
@@ -1069,6 +1120,24 @@ export class OrdersService {
      * notification, WhatsApp message and rider note. The customer can ask for discretion on any order; they cannot ask for it off one
      * that contains a sensitive item.
      */
+    /*
+     * A pharmacy may refuse to count out one tablet. The minimum is the pharmacy's, not ours: counting five is reasonable, counting one costs the
+     * counter more than it earns. Checked here so a client cannot bypass it.
+     */
+    const basketItems = (data.packs || []).flatMap((pack: any) => pack.items || []);
+    const looseLines = (basketItems.length ? basketItems : (data.items || []))
+      .filter((item: any) => String(item.unit || 'pack') !== 'pack');
+
+    for (const line of looseLines) {
+      const pData: any = productMap[String(line.productId || line.product)];
+      if (!pData) continue;
+      const minimum = Math.max(1, Number(pData.minLooseQty) || 1);
+      if (Number(line.quantity) < minimum) {
+        const unit = String(pData.looseUnitLabel || pData.saleUnit || 'unit');
+        throw new BadRequestException(`${pData.name} is sold loose in multiples of ${minimum} ${unit}s at this pharmacy.`);
+      }
+    }
+
     const basketHasSensitive = [...allProducts, ...allMenuItems].some((p: any) => p.isSensitive === true);
     if (basketHasSensitive) {
       (data as any).isDiscreet = true;

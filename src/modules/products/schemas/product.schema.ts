@@ -106,6 +106,23 @@ export class Product extends Document {
   @Prop({ type: String, default: '' })
   looseUnitLabel?: string;
 
+  /** The smallest loose sale the pharmacy will count out. One tablet is often not worth the counter's time. */
+  @Prop({ type: Number, default: 1 })
+  minLooseQty?: number;
+
+  /**
+   * Stock in base units — tablets, capsules, sachets — not packs.
+   *
+   * A pack of 20 is 20 units. Selling five tablets leaves fifteen, which is what a real shelf does. `stockQuantity` remains for products sold
+   * only in sealed packs and for legacy rows; when `stockUnits` is set it is authoritative.
+   */
+  @Prop({ type: Number, default: null })
+  stockUnits?: number | null;
+
+  /** How many packs have been broken open, for the pharmacist's own count. */
+  @Prop({ type: Number, default: 0 })
+  packsOpened?: number;
+
   @Prop({ default: false })
   isFeatured: boolean;
 
