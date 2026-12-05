@@ -316,9 +316,17 @@ export class ConsultationsService {
         );
       } catch (error: any) {
         if (String(error?.message || '').toLowerCase().includes('insufficient')) {
-          throw new BadRequestException(
-            'Your wallet does not cover this consultation. Top up, or message the pharmacy with a free question.',
-          );
+          /*
+           * A structured answer, not a sentence.
+           *
+           * The client needs to know this is a funding problem rather than a failure, and how much to charge, so it can offer the card instead of a dead end.
+           * Only an empty wallet produces this; the pharmacy still gets paid the same either way.
+           */
+          throw new BadRequestException({
+            code: 'insufficient_funds',
+            amount,
+            message: 'Your wallet does not cover this consultation. You can still pay by card.',
+          } as any);
         }
         throw error;
       }
