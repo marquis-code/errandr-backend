@@ -36,6 +36,7 @@ export class SettingsController {
           commissionFlatFee: 50,
           customErrandCommissionPercentage: 20,
           serviceBusinessCommissionPercentage: 15,
+          consultationCommissionPercentage: 15,
           customErrandSafetyBufferPercentage: 20,
           platformProcessingFee: 100,
           platformServiceFeePercentage: 5,
@@ -96,6 +97,9 @@ export class SettingsController {
     val.dropoffServiceFee = (val.dropoffServiceFee !== undefined && val.dropoffServiceFee !== null && !isNaN(Number(val.dropoffServiceFee)))
       ? Number(val.dropoffServiceFee)
       : 300;
+    val.consultationCommissionPercentage = (val.consultationCommissionPercentage !== undefined && val.consultationCommissionPercentage !== null && !isNaN(Number(val.consultationCommissionPercentage)))
+      ? Math.max(0, Math.min(100, Number(val.consultationCommissionPercentage)))
+      : 15;
     val.interceptionEnabled = val.interceptionEnabled !== false;
     val.interceptionFirstErranderPercentage = Number(val.interceptionFirstErranderPercentage ?? 60);
     val.interceptionSecondErranderPercentage = Number(val.interceptionSecondErranderPercentage ?? 40);
@@ -121,6 +125,7 @@ export class SettingsController {
     commissionFlatFee?: number;
     customErrandCommissionPercentage?: number;
     serviceBusinessCommissionPercentage?: number;
+    consultationCommissionPercentage?: number;
     customErrandSafetyBufferPercentage?: number;
     platformProcessingFee?: number;
     platformServiceFeePercentage?: number;
@@ -177,6 +182,7 @@ export class SettingsController {
       commissionFlatFee: resolvedCommissionFlatFee,
       customErrandCommissionPercentage: Number(body.customErrandCommissionPercentage ?? 20),
       serviceBusinessCommissionPercentage: Number(body.serviceBusinessCommissionPercentage ?? 15),
+      consultationCommissionPercentage: Math.max(0, Math.min(100, Number(body.consultationCommissionPercentage ?? setting.value?.consultationCommissionPercentage ?? 15))),
       platformProcessingFee: Number(body.platformProcessingFee ?? 0),
       platformServiceFeePercentage: Number(body.platformServiceFeePercentage ?? 0),
       foodMarkupPercentage: Number(body.foodMarkupPercentage ?? 0),

@@ -25,6 +25,7 @@ export class ConsultationsService {
     private readonly conversationModel: Model<any>,
     @InjectModel('Vendor') private readonly vendorModel: Model<any>,
     @InjectModel('User') private readonly userModel: Model<any>,
+    @InjectModel('SystemSetting') private readonly settingModel: Model<any>,
     private readonly walletsService: WalletsService,
     private readonly notificationsService: NotificationsService,
     private readonly realtime: RealtimeService,
@@ -145,6 +146,36 @@ export class ConsultationsService {
     const now = new Date();
     const expiresAt = new Date(now.getTime() + Number((offering as any).durationMinutes) * 60 * 1000);
 
+    /*
+     * The fee is split like every other payment on the platform.
+     *
+     * The pharmacist's time is what the student bought, so most of the money is theirs; the platform keeps a commission set in admin settings. Without
+     * this the debit simply sat in the customer's wallet history and the pharmacy was never paid for the consultation it delivered.
+     */
+    let platformFee = 0;
+    let vendorPayout = 0;
+    if (amount > 0) {
+      const settings = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
+      const pct = Math.max(0, Math.min(100, Number((settings as any)?.value?.consultationCommissionPercentage ?? 15)));
+      platformFee = Math.round((amount * pct) / 100);
+      vendorPayout = Math.max(0, amount - platformFee);
+
+      if (vendorPayout > 0) {
+        await this.walletsService
+          .creditWallet(
+            String((vendor as any).owner),
+            vendorPayout,
+            `Consultation earnings — ${(offering as any).title}`,
+            undefined,
+            `consultation_${String((offering as any)._id)}`,
+            'credit',
+          )
+          .catch((error: any) =>
+            this.logger.warn(`Consultation payout failed for ${(vendor as any)._id}: ${error?.message || error}`),
+          );
+      }
+    }
+
     const conversation = await this.conversationModel.create({
       customer: new Types.ObjectId(customerId),
       vendor: (vendor as any)._id,
@@ -158,6 +189,8 @@ export class ConsultationsService {
         amount,
         paidAt: now,
         expiresAt,
+        platformFee,
+        vendorPayout,
       },
       messages: [
         {

@@ -74,6 +74,10 @@ export class PharmacyConversation {
       amount: { type: Number, default: 0 },
       paidAt: { type: Date, default: null },
       expiresAt: { type: Date, default: null },
+      platformFee: { type: Number, default: 0 },
+      vendorPayout: { type: Number, default: 0 },
+      refundedAt: { type: Date, default: null },
+      refundAmount: { type: Number, default: 0 },
     },
     default: null,
   })
@@ -84,6 +88,10 @@ export class PharmacyConversation {
     amount?: number;
     paidAt?: Date | null;
     expiresAt?: Date | null;
+    platformFee?: number;
+    vendorPayout?: number;
+    refundedAt?: Date | null;
+    refundAmount?: number;
   } | null;
 
   /** When each side last opened the thread. Unread is counted from these, not from a boolean. */
