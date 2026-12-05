@@ -1414,46 +1414,35 @@ export class OrdersService {
     // Batch Delivery logic for delivery fee or grouping
     const isBatchActive = await this.batchDeliveryService.isWindowActive();
 
-    // New Packaging Packs logic
+    /*
+     * Packaging is the vendor's own choice, not a platform constant.
+     *
+     * The cart sends the pack the customer picked; the vendor's pack list is the authority on its price, so the stored name and amount come from there rather than from the
+     * client. One pack per store — summing per internal group charged a two-group cart twice for one container.
+     */
     let packagingFee = 0;
-    let selectedPackData = null;
+    let selectedPackData: { name: string; price: number } | null = null;
 
-    if (data.packs && data.packs.length > 0) {
-      // Sum packaging fee from each individual pack if they have a packType selected
-      data.packs.forEach((pack: any) => {
-        let isFeeIncluded = false;
-        pack.items?.forEach((item: any) => {
-          const pData = productMap[(item.productId || item.product)?.toString()];
-          if (pData?.isPackagingFeeIncluded) isFeeIncluded = true;
-        });
+    const allItems = (data.packs && data.packs.length)
+      ? data.packs.flatMap((pack: any) => pack.items || [])
+      : (data.items || []);
+    const feeIncluded = allItems.some((item: any) => {
+      const pData = productMap[(item.productId || item.product)?.toString()];
+      return pData?.isPackagingFeeIncluded === true;
+    });
 
-        if (!isFeeIncluded) {
-          if (pack.packType && pack.packType.price !== undefined) {
-            packagingFee += pack.packType.price;
-          } else if (data.selectedPack && data.selectedPack.name) {
-            packagingFee += data.selectedPack.price ?? vendor.packagingFee ?? 300;
-          } else {
-            packagingFee += vendor.packagingFee ?? 300;
-          }
-        }
-      });
-      // Legacy fallback
-      if (data.selectedPack && data.selectedPack.name && packagingFee === 0) {
-        selectedPackData = data.selectedPack;
-      }
-    } else {
-      let isFeeIncluded = false;
-      data.items?.forEach((item: any) => {
-        const pData = productMap[(item.productId || item.product)?.toString()];
-        if (pData?.isPackagingFeeIncluded) isFeeIncluded = true;
-      });
+    const vendorPacks: any[] = Array.isArray((vendor as any).packs) ? (vendor as any).packs.filter((p: any) => p && p.isActive !== false) : [];
+    const requestedPack = data.selectedPack && data.selectedPack.name
+      ? vendorPacks.find((p: any) => String(p.name) === String(data.selectedPack.name))
+      : null;
+    const pack = requestedPack || vendorPacks[0] || null;
 
-      if (!isFeeIncluded) {
-        packagingFee = vendor.packagingFee ?? 300;
-        if (data.selectedPack && data.selectedPack.name) {
-          packagingFee = data.selectedPack.price ?? vendor.packagingFee ?? 300;
-          selectedPackData = data.selectedPack;
-        }
+    if (!feeIncluded) {
+      if (pack) {
+        packagingFee = Number(pack.price) || 0;
+        selectedPackData = { name: String(pack.name), price: packagingFee };
+      } else {
+        packagingFee = Number((vendor as any).packagingFee) || 0;
       }
     }
 
