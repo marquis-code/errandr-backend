@@ -155,6 +155,15 @@ export class Vendor extends Document {
     },
     default: null,
   })
+  /**
+   * Who fulfils an order.
+   *
+   * 'vendor' means the shop sells and is paid through its own wallet. 'platform_buys' means the shop is not onboarded: its catalogue is listed, the platform holds
+   * the money, and the rider is funded to pay the shop directly at the counter.
+   */
+  @Prop({ type: String, enum: ['vendor', 'platform_buys'], default: 'vendor' })
+  fulfillmentMode?: 'vendor' | 'platform_buys';
+
   /** How a pharmacy buys: the lead time between ordering and delivery, used for reorder suggestions. */
   @Prop({ type: Number, default: 7 })
   reorderLeadDays?: number;

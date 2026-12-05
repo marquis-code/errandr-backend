@@ -504,6 +504,18 @@ async getMyVendorOrders(
   }
 
   
+  @Post(':id/store-funds')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Ninja: release the shop money to my wallet, recording the account I will pay' })
+  requestStoreFunds(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { bankName: string; accountNumber: string; accountName: string },
+  ) {
+    return this.ordersService.requestStoreFunds(id, String(user._id), body);
+  }
+
   @Post(':id/custom/topup/request')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

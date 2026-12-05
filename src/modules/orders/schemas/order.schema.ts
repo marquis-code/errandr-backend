@@ -314,6 +314,33 @@ export class Order extends Document {
     },
     default: { status: 'not_required' },
   })
+  /** True when the shop is not onboarded and the rider pays it directly from platform-held funds. */
+  @Prop({ type: Boolean, default: false })
+  platformBuys?: boolean;
+
+  /** Money held for the shop, and the account the rider was told to pay. */
+  @Prop({ type: Number, default: 0 })
+  storeCostReserve?: number;
+
+  @Prop({
+    type: {
+      bankName: String,
+      accountNumber: String,
+      accountName: String,
+      amount: Number,
+      requestedAt: Date,
+      releasedAt: Date,
+    },
+  })
+  storeTransfer?: {
+    bankName: string;
+    accountNumber: string;
+    accountName: string;
+    amount: number;
+    requestedAt?: Date;
+    releasedAt?: Date;
+  };
+
   /** Record of items removed because the shop could not supply them, with the money consequence. */
   @Prop({ type: Array, default: [] })
   unavailableAdjustments?: any[];

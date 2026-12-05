@@ -41,6 +41,11 @@ import { InstitutionsService } from '../institutions/institutions.service';
 /** The founding campus, used when an order has no campus to inherit. */
 const DEFAULT_INSTITUTION_ID = new Types.ObjectId('6ad26b70fda36e944287748c');
 
+function accountMask(value: string): string {
+  const digits = String(value || '').replace(/\D/g, '');
+  return digits.length >= 4 ? `••••${digits.slice(-4)}` : digits;
+}
+
 @Injectable()
 export class OrdersService {
   private readonly logger = new Logger(OrdersService.name);
@@ -1501,7 +1506,8 @@ export class OrdersService {
     // Calculate vendor share (vendor subtotal - vendor commission + packaging fee)
     const prepaidVendorSubtotal = Math.round(prepaidSubtotal / MARKUP_FACTOR);
 
-    let vendorShare = Math.max(0, vendorSubtotal - vendorCommission - prepaidVendorSubtotal);
+    const platformBuys = String((vendor as any).fulfillmentMode || 'vendor') === 'platform_buys';
+    let vendorShare = platformBuys ? 0 : Math.max(0, vendorSubtotal - vendorCommission - prepaidVendorSubtotal);
     platformShare += prepaidVendorSubtotal; // Platform intercepts prepaid food subtotal
 
     // Platform intercepts packaging fee if there are prepaid items (promo logic)
@@ -1748,6 +1754,8 @@ export class OrdersService {
       erranderPayout,
       platformShare,
       vendorShare,
+      platformBuys,
+      storeCostReserve: platformBuys ? Math.max(0, Number(subtotal) || 0) : 0,
       foodMarkupPercentage: markupPct,
       serviceFee,
       platformProcessingFee,
@@ -3489,6 +3497,12 @@ export class OrdersService {
 
     if (!fullOrder || !fullOrder.vendor) return;
 
+    // A hosted store has no wallet: its money is released to the rider who pays it at the counter.
+    if ((fullOrder as any).platformBuys) {
+      this.logger.log(`No vendor payout for #${fullOrder.orderNumber}: platform buys from this store on the rider's behalf.`);
+      return;
+    }
+
     let vendorEarnings = (fullOrder as any).vendorShare;
     if (!vendorEarnings) {
       const errandSetting = await this.settingModel.findOne({ key: 'custom_errand' }).exec();
@@ -4386,6 +4400,79 @@ export class OrdersService {
   }
 
   
+  /**
+   * Release the shop's money to the rider.
+   *
+   * The customer already paid the platform, so this is not new money — it moves the held reserve to the person who will stand at the counter and transfer it to the shop.
+   * The rider records the shop's account first, because that is the account the money is going to, and the release is refused without it.
+   */
+  async requestStoreFunds(
+    orderId: string,
+    riderUserId: string,
+    account: { bankName: string; accountNumber: string; accountName: string },
+  ): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId);
+    if (!order) throw new NotFoundException('Order not found');
+    if (!order.platformBuys) throw new BadRequestException('This order is paid to the store directly, not to the rider');
+
+    const errander: any = await this.erranderModel.findOne({ user: new Types.ObjectId(riderUserId) }).select('_id').lean().exec();
+    const assignedId = String(order.errander?._id || order.errander || '');
+    const riderProfileId = String(errander?._id || '');
+    if (!assignedId || (assignedId !== String(riderUserId) && assignedId !== riderProfileId)) {
+      throw new BadRequestException('Only the assigned ninja can request this money');
+    }
+
+    const bankName = String(account?.bankName || '').trim();
+    const accountNumber = String(account?.accountNumber || '').replace(/\s+/g, '');
+    const accountName = String(account?.accountName || '').trim();
+    if (!bankName || accountNumber.length < 8 || !accountName) {
+      throw new BadRequestException('Enter the bank, account number and account name you are paying');
+    }
+
+    if (order.storeTransfer?.releasedAt) {
+      throw new BadRequestException('These funds have already been released for this order');
+    }
+
+    const amount = Math.max(0, Number(order.storeCostReserve) || Number(order.subtotal) || 0);
+    if (amount <= 0) throw new BadRequestException('Nothing to release on this order');
+
+    await this.walletsService.creditWallet(
+      riderUserId,
+      amount,
+      `Store purchase float — order #${order.orderNumber}`,
+      String(order._id),
+      `store_release_${String(order._id)}`,
+      'order',
+    );
+
+    const now = new Date();
+    order.storeTransfer = {
+      bankName,
+      accountNumber,
+      accountName,
+      amount,
+      requestedAt: order.storeTransfer?.requestedAt || now,
+      releasedAt: now,
+    };
+    order.statusHistory.push({
+      status: order.status,
+      timestamp: now,
+      note: `₦${amount.toLocaleString()} released to the ninja to pay ${bankName} · ${accountMask(accountNumber)}`,
+    });
+    await order.save();
+
+    await this.notificationsService
+      .sendNotification(riderUserId, {
+        title: 'Store money released',
+        message: `₦${amount.toLocaleString()} is in your wallet. Pay ${accountName} (${bankName} · ${accountMask(accountNumber)}) and upload the receipt.`,
+        type: 'store_funds',
+        data: { orderId: String(order._id) },
+      } as any)
+      .catch(() => undefined);
+
+    return { ok: true, amount, account: order.storeTransfer };
+  }
+
   async requestCustomTopup(orderId: string, erranderId: string, amount: number): Promise<Order> {
     const order = await this.orderModel.findById(orderId).populate('customer');
     if (!order) throw new NotFoundException('Order not found');
