@@ -324,7 +324,7 @@ export class VendorsService implements OnApplicationBootstrap {
   async getStudentBusinesses(req?: any): Promise<Vendor[]> {
     const filter: any = { status: VendorStatus.APPROVED, isStudentBusiness: true, isVisible: { $ne: false } };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
     return this.vendorModel
       .find(filter)
       .populate('owner', 'firstName lastName avatar')
@@ -334,13 +334,27 @@ export class VendorsService implements OnApplicationBootstrap {
   async getPopularVendors(req?: any): Promise<Vendor[]> {
     const filter: any = { status: VendorStatus.APPROVED, isVisible: { $ne: false } };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
     const vendors = await this.vendorModel
       .find(filter)
       .populate('owner', 'firstName lastName avatar')
       .sort({ rating: -1 })
       .limit(10);
     return vendors.map(v => this.augmentVendor(v)) as any;
+  }
+
+
+  /**
+   * Campus filter that matches a stored string as well as an ObjectId.
+   *
+   * A vendor onboarded through the signup wizard can carry `institution` as a plain string. Comparing it to an ObjectId silently hid that store from its own
+   * campus — which is why a pharmacy approved days ago never appeared on the landing page while its own dashboard worked.
+   */
+  private campusFilter(institution: any) {
+    if (!institution) return {};
+    const id = String(institution);
+    const objectId = Types.ObjectId.isValid(id) ? new Types.ObjectId(id) : null;
+    return { institution: objectId ? { $in: [objectId, id] } : id };
   }
 
   async findById(id: string, req?: any): Promise<Vendor> {
@@ -358,7 +372,7 @@ export class VendorsService implements OnApplicationBootstrap {
 
     const filter: any = { _id: { $in: validIds.map(id => new Types.ObjectId(id)) } };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
 
     const vendors = await this.vendorModel
       .find(filter)
@@ -652,7 +666,7 @@ export class VendorsService implements OnApplicationBootstrap {
   async getOnlineVendors(req?: any): Promise<Vendor[]> {
     const filter: any = { status: VendorStatus.APPROVED, isOnline: true, isVisible: { $ne: false } };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
     const vendors = await this.vendorModel
       .find(filter)
       .populate('owner', 'firstName lastName avatar')
@@ -679,7 +693,7 @@ export class VendorsService implements OnApplicationBootstrap {
       },
     };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
     return this.vendorModel.find(filter).populate('owner', 'firstName lastName avatar');
   }
 
@@ -716,7 +730,7 @@ export class VendorsService implements OnApplicationBootstrap {
   async getCategories(req?: any): Promise<string[]> {
     const filter: any = { status: VendorStatus.APPROVED };
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    Object.assign(filter, this.campusFilter(institution));
 
     const categories = await this.vendorModel.distinct('category', filter).exec();
     const predefined = Object.values(VendorCategory);

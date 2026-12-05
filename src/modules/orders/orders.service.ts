@@ -2886,7 +2886,10 @@ export class OrdersService {
 
     // Campus tenancy: this vendor's order list is restricted to the caller's campus.
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    if (institution) {
+      const campusId = String(institution);
+      filter.institution = Types.ObjectId.isValid(campusId) ? { $in: [new Types.ObjectId(campusId), campusId] } : campusId;
+    }
 
     const p = Math.max(1, parseInt(page) || 1);
     const l = Math.max(1, parseInt(limit) || 20);
@@ -2936,7 +2939,10 @@ export class OrdersService {
       // Campus tenancy: the vendor's own order list may only ever contain
       // orders stamped with the caller's institution.
       const institution = await this.resolveInstitution(req);
-      if (institution) filter.institution = institution;
+      if (institution) {
+      const campusId = String(institution);
+      filter.institution = Types.ObjectId.isValid(campusId) ? { $in: [new Types.ObjectId(campusId), campusId] } : campusId;
+    }
 
       const p = Math.max(1, Number(page) || 1);
       const l = Math.max(1, Number(limit) || 50);
@@ -3449,7 +3455,10 @@ export class OrdersService {
     const filter: any = {};
     // Campus tenancy: an aggregate list is scoped like any other list.
     const institution = await this.resolveInstitution(req);
-    if (institution) filter.institution = institution;
+    if (institution) {
+      const campusId = String(institution);
+      filter.institution = Types.ObjectId.isValid(campusId) ? { $in: [new Types.ObjectId(campusId), campusId] } : campusId;
+    }
 
     const [totalOrders, activeOrders, completedOrders, totalRevenue] =
       await Promise.all([
