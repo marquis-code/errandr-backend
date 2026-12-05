@@ -123,6 +123,26 @@ export class Product extends Document {
   @Prop({ type: Number, default: 0 })
   packsOpened?: number;
 
+  /**
+   * Strengths or sizes of the same medicine, each with its own price and stock.
+   *
+   * Amoxicillin 250mg and 500mg are not two products a pharmacist thinks about separately; they are one line on the shelf with two boxes. Giving each variant
+   * its own price and its own base-unit stock is what makes a selector safe — a dropdown that changed the label but not the price or the count would be worse
+   * than separate listings.
+   */
+  @Prop({
+    type: [
+      {
+        label: { type: String, required: true },
+        price: { type: Number, required: true },
+        stockUnits: { type: Number, default: null },
+        isActive: { type: Boolean, default: true },
+      },
+    ],
+    default: [],
+  })
+  variants?: Array<{ label: string; price: number; stockUnits?: number | null; isActive?: boolean }>;
+
   @Prop({ default: false })
   isFeatured: boolean;
 

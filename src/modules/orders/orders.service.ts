@@ -1048,6 +1048,27 @@ export class OrdersService {
         const pData: any = productMap[String(productId)];
         if (!pData) continue;
 
+        const variantLabel = String(item.variant || '').trim();
+        if (variantLabel && Array.isArray(pData.variants) && pData.variants.length) {
+          const variant = pData.variants.find((v: any) => String(v.label) === variantLabel);
+          if (!variant) continue;
+
+          const perPackV = Math.max(1, Number(pData.unitsPerPack) || 1);
+          const qtyV = Math.max(1, Number(item.quantity) || 1);
+          const unitV = String(item.unit || pData.saleUnit || 'pack');
+          const soldUnits = unitV === 'pack' ? qtyV * perPackV : qtyV;
+          const available = variant.stockUnits;
+
+          if (available === null || available === undefined) continue; // untracked variant
+          if (available < 0) continue; // unlimited
+
+          await this.productModel.updateOne(
+            { _id: pData._id, variants: { $elemMatch: { label: variantLabel, stockUnits: { $gte: soldUnits } } } },
+            { $inc: { 'variants.$.stockUnits': -soldUnits } },
+          ).catch(() => undefined);
+          continue;
+        }
+
         const unit = String(item.unit || pData.saleUnit || 'pack');
         const perPack = Math.max(1, Number(pData.unitsPerPack) || 1);
         const quantity = Math.max(1, Number(item.quantity) || 1);
@@ -1124,6 +1145,24 @@ export class OrdersService {
      * A pharmacy may refuse to count out one tablet. The minimum is the pharmacy's, not ours: counting five is reasonable, counting one costs the
      * counter more than it earns. Checked here so a client cannot bypass it.
      */
+    /*
+     * The chosen strength belongs in the line, not in a side field.
+     *
+     * Every downstream surface — pharmacist review, rider note, WhatsApp, receipt, admin — renders `name`. Appending the variant here means none of them can
+     * silently drop it, and a pharmacist never dispenses 250mg for an order that said 500mg.
+     */
+    const stampVariant = (items: any[]) => {
+      items.forEach((item: any) => {
+        const label = String(item?.variant || '').trim();
+        if (label && !String(item.name || '').includes(label)) {
+          item.name = `${String(item.name || 'Medicine').replace(/\s*[—-]\s*$/, '')} — ${label}`;
+        }
+      });
+      return items;
+    };
+    (data.packs || []).forEach((pack: any) => stampVariant(pack.items || []));
+    stampVariant(data.items || []);
+
     const basketItems = (data.packs || []).flatMap((pack: any) => pack.items || []);
     const looseLines = (basketItems.length ? basketItems : (data.items || []))
       .filter((item: any) => String(item.unit || 'pack') !== 'pack');
