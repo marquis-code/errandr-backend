@@ -53,3 +53,10 @@ export class Transaction {
 }
 
 export const TransactionSchema = SchemaFactory.createForClass(Transaction);
+
+/*
+ * The unique reference index is created by WalletsService.onModuleInit, not here.
+ *
+ * Mongoose builds schema indexes at model initialisation, which can run before the service has cleared duplicates left by months of writes — a failed build would
+ * leave idempotency unprotected. The service prepares the data first and then creates exactly this index.
+ */

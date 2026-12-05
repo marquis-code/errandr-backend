@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, NotFoundException, Inject, forwardRef, Logger, BadGatewayException } from '@nestjs/common';
+import type { OnModuleInit } from '@nestjs/common';
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { Wallet, WalletDocument, PayoutPreference } from './schemas/wallet.schema';
@@ -16,7 +17,7 @@ import { v4 as uuidv4 } from 'uuid';
 const WITHDRAWAL_ALERT_PHONE = process.env.WITHDRAWAL_ALERT_PHONE || '+2348147626503';
 
 @Injectable()
-export class WalletsService {
+export class WalletsService implements OnModuleInit {
   private readonly logger = new Logger(WalletsService.name);
 
   constructor(
@@ -30,6 +31,64 @@ export class WalletsService {
     private emailService: EmailService,
     @Inject(forwardRef(() => NotificationsService)) private notificationsService: NotificationsService,
   ) {}
+
+  /**
+   * Prepare the reference index on boot.
+   *
+   * A unique index cannot be created over existing duplicates, and this database has been writing transactions for months. Rather than fail to start, the service
+   * removes the duplicates first: the earliest row keeps the reference, later ones lose it (they are the double-credits this index exists to prevent), and empty
+   * strings are cleared because they are not references at all.
+   *
+   * Idempotent: on a clean database it finds nothing to do and just ensures the index exists.
+   */
+  async onModuleInit(): Promise<void> {
+    try {
+      const collection = this.transactionModel.collection;
+
+      // Clear empty-string references: dozens of them would collide with each other for no reason.
+      await collection.updateMany({ reference: '' }, { $unset: { reference: '' } }).catch(() => undefined);
+
+      const duplicates = await collection
+        .aggregate([
+          { $match: { reference: { $exists: true, $type: 'string', $ne: null } } },
+          { $sort: { createdAt: 1, _id: 1 } },
+          { $group: { _id: '$reference', ids: { $push: '$_id' }, count: { $sum: 1 } } },
+          { $match: { count: { $gt: 1 } } },
+        ])
+        .toArray();
+
+      for (const duplicate of duplicates as any[]) {
+        const [, ...later] = duplicate.ids;
+        if (later.length) {
+          await collection
+            .updateMany({ _id: { $in: later } }, { $unset: { reference: '' } })
+            .catch(() => undefined);
+        }
+      }
+
+      if (duplicates.length) {
+        this.logger?.warn?.(`Cleared duplicate transaction references on ${duplicates.length} value(s) before building the unique index`);
+      }
+
+      // A pre-existing non-unique index on the same key would block the unique one.
+      const indexes = await collection.indexes().catch(() => [] as any[]);
+      for (const index of indexes as any[]) {
+        const isReferenceIndex = index?.key && Object.keys(index.key).length === 1 && index.key.reference === 1;
+        if (isReferenceIndex && !index.unique) {
+          await collection.dropIndex(index.name).catch(() => undefined);
+        }
+      }
+
+      await collection.createIndex(
+        { reference: 1 },
+        { unique: true, partialFilterExpression: { reference: { $exists: true, $type: 'string' } } },
+      ).catch((error: any) => {
+        this.logger?.warn?.(`Could not ensure the reference index: ${error?.message || error}`);
+      });
+    } catch (error: any) {
+      this.logger?.warn?.(`Reference index preparation skipped: ${error?.message || error}`);
+    }
+  }
 
   async getOrCreateWallet(userId: string): Promise<WalletDocument> {
     let wallet = await this.walletModel.findOne({ owner: userId });
@@ -202,7 +261,18 @@ export class WalletsService {
         actionBy,
         proofOfTransaction,
       });
-    } catch (error) {
+    } catch (error: any) {
+      // 11000: the unique reference index refused a second credit for the same payment. That is the desired outcome.
+      if (error?.code === 11000) {
+        await this.walletModel
+          .updateOne({ _id: wallet._id }, { $inc: { balance: -amount, totalEarned: -amount } })
+          .catch(() => undefined);
+        if (userSynced) {
+          await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: -amount } }).catch(() => undefined);
+        }
+        this.logger?.log?.(`Duplicate reference ${reference} ignored: already credited`);
+        return;
+      }
       await this.walletModel
         .updateOne({ _id: wallet._id }, { $inc: { balance: -amount, totalEarned: -amount } })
         .catch(() => undefined);
