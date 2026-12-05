@@ -516,7 +516,13 @@ export class ProductsService {
       return { ok: true, stockUnits: after, variant: label };
     }
 
-    const before = product.stockUnits === null || product.stockUnits === undefined ? 0 : Number(product.stockUnits);
+    /*
+     * A legacy product counts packs, not units. Seeding from zero would throw away the stock the pharmacy already has, so the shelf is converted first:
+     * four packs of 24 become 96 units, and the change lands on top of that.
+     */
+    const before = product.stockUnits === null || product.stockUnits === undefined
+      ? Math.max(0, Number(product.stockQuantity) || 0) * perPack
+      : Number(product.stockUnits);
     const after = Math.max(0, before + change);
     product.stockUnits = after;
     product.stockQuantity = Math.floor(after / perPack);
