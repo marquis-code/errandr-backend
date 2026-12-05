@@ -46,20 +46,24 @@ export class ConsultationsService {
   private async chargesFor(price: number) {
     const settings = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
     const value: any = (settings as any)?.value || {};
-    const serviceFee = Math.max(0, Number(value.consultationServiceFee ?? 150));
+    const feeType = value.consultationServiceFeeType === 'percentage' ? 'percentage' : 'flat';
+    const feeValue = Math.max(0, Number(value.consultationServiceFee ?? 150));
+    // Flat: the same naira on every consultation. Percentage: a share of the pharmacist's price, rounded to whole naira.
+    const serviceFee = feeType === 'percentage' ? Math.round((price * Math.min(100, feeValue)) / 100) : feeValue;
     const commissionPct = Math.max(0, Math.min(100, Number(value.consultationCommissionPercentage ?? 15)));
 
     const platformFee = Math.round((price * commissionPct) / 100);
     const vendorPayout = Math.max(0, price - platformFee);
     const total = price + serviceFee;
 
-    return { price, serviceFee, total, platformFee, vendorPayout };
+    return { price, serviceFee, total, platformFee, vendorPayout, feeType, feeValue };
   }
 
   /** Public: the fee that will be added to a consultation at checkout. */
   async fees() {
     const charges = await this.chargesFor(0);
-    return { serviceFee: charges.serviceFee };
+    // The client needs the rule, not one number: a percentage fee differs per offering.
+    return { type: charges.feeType, value: charges.feeValue, serviceFee: charges.serviceFee };
   }
 
   private async vendorOf(ownerId: string) {
