@@ -24,6 +24,15 @@ export class OrdersController {
     return this.ordersService.preflight((user._id as unknown) as string, body);
   }
 
+  @Get(':id/payout-audit')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'What the vendor was credited, reversed and net for this order' })
+  payoutAudit(@Param('id') id: string) {
+    return this.ordersService.payoutAudit(id);
+  }
+
   @Post(':id/adjust-unavailable')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)

@@ -3443,6 +3443,51 @@ export class OrdersService {
     };
   }
 
+  /**
+   * What the pharmacy actually got for one order, and whether it agrees with the order.
+   *
+   * Three numbers, from the ledger rather than from intent: credited (sum of credits against the order), reversed (debits naming the order), and the net. The check is
+   * net === vendorShare — if it is not, the wallet and the order disagree and one of them is wrong.
+   */
+  async payoutAudit(orderId: string): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId).populate('vendor', 'owner storeName').lean().exec();
+    if (!order) throw new NotFoundException('Order not found');
+
+    const db = this.orderModel.db as any;
+    const credits = await db
+      .collection('transactions')
+      .find({ order: order._id, type: 'credit' })
+      .toArray()
+      .catch(() => [] as any[]);
+    const debits = await db
+      .collection('transactions')
+      .find({ type: 'debit', description: { $regex: String(order.orderNumber || ''), $options: 'i' } })
+      .toArray()
+      .catch(() => [] as any[]);
+
+    const credited = credits.reduce((sum: number, t: any) => sum + (Number(t.amount) || 0), 0);
+    const reversed = debits.reduce((sum: number, t: any) => sum + (Number(t.amount) || 0), 0);
+    const net = credited - reversed;
+
+    const ownerId = String((order.vendor as any)?.owner || '');
+    const wallet = ownerId
+      ? await (this.orderModel.db as any).collection('wallets').findOne({ owner: new Types.ObjectId(ownerId) }).catch(() => null)
+      : null;
+
+    const expected = Number(order.vendorShare) || 0;
+
+    return {
+      orderNumber: order.orderNumber,
+      credited,
+      reversed,
+      net,
+      expected,
+      matches: Math.abs(net - expected) <= 1,
+      walletBalance: wallet ? Number(wallet.balance) || 0 : null,
+      adjustments: order.unavailableAdjustments || [],
+    };
+  }
+
   async processVendorPayout(order: Order): Promise<void> {
     const fullOrder = await this.orderModel.findById(order._id)
       .populate({
@@ -3488,6 +3533,21 @@ export class OrdersService {
           }
           if (isCombo) break;
         }
+      }
+
+      /*
+       * Pay once.
+       *
+       * processVendorPayout runs on pickup and again on delivery, and a replayed status update runs it again. Without this check the pharmacy could be paid three
+       * times for one order — and a later reversal would then leave the balance wrong in the other direction.
+       */
+      const alreadyPaid = await (this.orderModel.db as any)
+        .collection('transactions')
+        .findOne({ order: fullOrder._id, type: 'credit' })
+        .catch(() => null);
+      if (alreadyPaid) {
+        this.logger.log(`Vendor already paid for order ${fullOrder.orderNumber}; skipping duplicate credit.`);
+        return;
       }
 
       if (isCombo) {
