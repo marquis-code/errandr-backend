@@ -37,6 +37,31 @@ export class ConsultationsService {
     private readonly realtime: RealtimeService,
   ) {}
 
+  /**
+   * What a consultation costs the customer.
+   *
+   * The pharmacist sets their price; the platform adds a flat service fee on top, the way every other checkout on Erranders does. Taking the fee out of the
+   * pharmacist's price would silently cut their earnings, so it is added, shown, and recorded separately.
+   */
+  private async chargesFor(price: number) {
+    const settings = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
+    const value: any = (settings as any)?.value || {};
+    const serviceFee = Math.max(0, Number(value.consultationServiceFee ?? 150));
+    const commissionPct = Math.max(0, Math.min(100, Number(value.consultationCommissionPercentage ?? 15)));
+
+    const platformFee = Math.round((price * commissionPct) / 100);
+    const vendorPayout = Math.max(0, price - platformFee);
+    const total = price + serviceFee;
+
+    return { price, serviceFee, total, platformFee, vendorPayout };
+  }
+
+  /** Public: the fee that will be added to a consultation at checkout. */
+  async fees() {
+    const charges = await this.chargesFor(0);
+    return { serviceFee: charges.serviceFee };
+  }
+
   private async vendorOf(ownerId: string) {
     const vendor = await this.vendorModel.findOne({ owner: new Types.ObjectId(ownerId) }).select('_id storeName owner').lean().exec();
     if (!vendor) throw new ForbiddenException('No store linked to this account');
@@ -221,8 +246,9 @@ export class ConsultationsService {
     if (!vendor) throw new NotFoundException('Pharmacy not found');
     if (String((vendor as any).owner) === String(customerId)) throw new BadRequestException('You cannot book your own consultation');
 
-    const amount = Number((offering as any).price) || 0;
-    if (amount <= 0) return this.book(customerId, offeringId, scheduledAtInput);
+    const price = Number((offering as any).price) || 0;
+    const charges = await this.chargesFor(price);
+    if (charges.total <= 0) return this.book(customerId, offeringId, scheduledAtInput);
 
     const customer = await this.userModel.findById(customerId).select('email').lean().exec();
     const email = String((customer as any)?.email || '');
@@ -233,21 +259,27 @@ export class ConsultationsService {
       customer: new Types.ObjectId(customerId),
       vendor: (vendor as any)._id,
       offering: (offering as any)._id,
-      amount,
+      amount: charges.total,
       reference,
       status: 'pending',
       scheduledAt: scheduledAtInput ? new Date(scheduledAtInput) : null,
     });
 
     const init: any = await this.paystack.initializeTransaction({
-      amount,
+      amount: charges.total,
       email,
       reference,
       callback_url: `${callbackBase || process.env.APP_URL || 'https://erranders.org'}/pharmacy/consultation/complete?reference=${reference}`,
       metadata: { kind: 'pharmacist_consultation', offeringId: String((offering as any)._id) },
     });
 
-    return { reference, amount, authorizationUrl: init?.data?.authorization_url || init?.authorization_url };
+    return {
+      reference,
+      amount: charges.total,
+      price,
+      serviceFee: charges.serviceFee,
+      authorizationUrl: init?.data?.authorization_url || init?.authorization_url,
+    };
   }
 
   async verifyCardPayment(customerId: string, reference: string) {
@@ -305,13 +337,16 @@ export class ConsultationsService {
       throw new BadRequestException('You cannot book your own consultation');
     }
 
-    const amount = Number((offering as any).price) || 0;
-    if (amount > 0) {
+    const price = Number((offering as any).price) || 0;
+    const charges = await this.chargesFor(price);
+    const amount = price;
+
+    if (charges.total > 0) {
       try {
         await this.walletsService.debitWallet(
           customerId,
-          amount,
-          `Pharmacist consultation — ${(offering as any).title}`,
+          charges.total,
+          `Pharmacist consultation — ${(offering as any).title}${charges.serviceFee > 0 ? ` (incl. ₦${charges.serviceFee.toLocaleString()} service fee)` : ''}`,
           'payment',
         );
       } catch (error: any) {
@@ -324,7 +359,8 @@ export class ConsultationsService {
            */
           throw new BadRequestException({
             code: 'insufficient_funds',
-            amount,
+            amount: charges.total,
+            serviceFee: charges.serviceFee,
             message: 'Your wallet does not cover this consultation. You can still pay by card.',
           } as any);
         }
@@ -368,11 +404,9 @@ export class ConsultationsService {
      */
     let platformFee = 0;
     let vendorPayout = 0;
-    if (amount > 0) {
-      const settings = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
-      const pct = Math.max(0, Math.min(100, Number((settings as any)?.value?.consultationCommissionPercentage ?? 15)));
-      platformFee = Math.round((amount * pct) / 100);
-      vendorPayout = Math.max(0, amount - platformFee);
+    if (price > 0) {
+      platformFee = charges.platformFee;
+      vendorPayout = charges.vendorPayout;
 
       if (vendorPayout > 0) {
         await this.walletsService
@@ -411,6 +445,8 @@ export class ConsultationsService {
         videoLink: videoRoom ? `https://${jitsiDomain}/${videoRoom}` : '',
         platformFee,
         vendorPayout,
+        serviceFee: charges.serviceFee,
+        total: charges.total,
       },
       messages: [
         {

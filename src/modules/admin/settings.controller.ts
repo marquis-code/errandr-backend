@@ -37,6 +37,7 @@ export class SettingsController {
           customErrandCommissionPercentage: 20,
           serviceBusinessCommissionPercentage: 15,
           consultationCommissionPercentage: 15,
+          consultationServiceFee: 150,
           customErrandSafetyBufferPercentage: 20,
           platformProcessingFee: 100,
           platformServiceFeePercentage: 5,
@@ -100,6 +101,9 @@ export class SettingsController {
     val.consultationCommissionPercentage = (val.consultationCommissionPercentage !== undefined && val.consultationCommissionPercentage !== null && !isNaN(Number(val.consultationCommissionPercentage)))
       ? Math.max(0, Math.min(100, Number(val.consultationCommissionPercentage)))
       : 15;
+    val.consultationServiceFee = (val.consultationServiceFee !== undefined && val.consultationServiceFee !== null && !isNaN(Number(val.consultationServiceFee)))
+      ? Math.max(0, Number(val.consultationServiceFee))
+      : 150;
     val.interceptionEnabled = val.interceptionEnabled !== false;
     val.interceptionFirstErranderPercentage = Number(val.interceptionFirstErranderPercentage ?? 60);
     val.interceptionSecondErranderPercentage = Number(val.interceptionSecondErranderPercentage ?? 40);
@@ -126,6 +130,7 @@ export class SettingsController {
     customErrandCommissionPercentage?: number;
     serviceBusinessCommissionPercentage?: number;
     consultationCommissionPercentage?: number;
+    consultationServiceFee?: number;
     customErrandSafetyBufferPercentage?: number;
     platformProcessingFee?: number;
     platformServiceFeePercentage?: number;
@@ -183,6 +188,7 @@ export class SettingsController {
       customErrandCommissionPercentage: Number(body.customErrandCommissionPercentage ?? 20),
       serviceBusinessCommissionPercentage: Number(body.serviceBusinessCommissionPercentage ?? 15),
       consultationCommissionPercentage: Math.max(0, Math.min(100, Number(body.consultationCommissionPercentage ?? setting.value?.consultationCommissionPercentage ?? 15))),
+      consultationServiceFee: Math.max(0, Number(body.consultationServiceFee ?? setting.value?.consultationServiceFee ?? 150)),
       platformProcessingFee: Number(body.platformProcessingFee ?? 0),
       platformServiceFeePercentage: Number(body.platformServiceFeePercentage ?? 0),
       foodMarkupPercentage: Number(body.foodMarkupPercentage ?? 0),

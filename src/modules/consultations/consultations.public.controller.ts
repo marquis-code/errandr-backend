@@ -26,6 +26,12 @@ export class ConsultationsPublicController {
     };
   }
 
+  @Get('fees')
+  @ApiOperation({ summary: 'What the platform adds to a consultation price' })
+  fees() {
+    return this.service.fees();
+  }
+
   @Get('public/:vendorId')
   @ApiOperation({ summary: "A pharmacy's active consultation offerings" })
   list(@Param('vendorId') vendorId: string) {

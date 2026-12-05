@@ -84,6 +84,8 @@ export class PharmacyConversation {
       videoLink: { type: String, default: '' },
       checkedInAt: { type: Date, default: null },
       platformFee: { type: Number, default: 0 },
+      serviceFee: { type: Number, default: 0 },
+      total: { type: Number, default: 0 },
       vendorPayout: { type: Number, default: 0 },
       refundedAt: { type: Date, default: null },
       refundAmount: { type: Number, default: 0 },
@@ -107,6 +109,8 @@ export class PharmacyConversation {
     videoLink?: string;
     checkedInAt?: Date | null;
     platformFee?: number;
+    serviceFee?: number;
+    total?: number;
     vendorPayout?: number;
     refundedAt?: Date | null;
     refundAmount?: number;

@@ -63,7 +63,8 @@ export class ConsultationsRefundCron {
           if (answered) continue;
         }
 
-        const amount = Number(conversation.consultation.amount) || 0;
+        // What the customer actually paid: the price plus the platform service fee.
+        const amount = Number(conversation.consultation.total ?? conversation.consultation.amount) || 0;
 
         /*
          * Card money goes back to the card.
