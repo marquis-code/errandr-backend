@@ -357,6 +357,62 @@ export class VendorsService implements OnApplicationBootstrap {
     return { institution: objectId ? { $in: [objectId, id] } : id };
   }
 
+  /** Create a store that is not onboarded: its catalogue is listed, the platform buys from it on the customer's behalf. */
+  async createHostedStore(adminUserId: string, body: any) {
+    const name = String(body?.name || '').trim();
+    if (!name) throw new BadRequestException('Store name is required');
+    const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40);
+    const existing = await this.vendorModel.findOne({ subdomain: slug }).lean().exec();
+    const subdomain = existing ? `${slug}-${Date.now().toString(36).slice(-4)}` : slug;
+
+    const vendor: any = await this.vendorModel.create({
+      storeName: name,
+      subdomain,
+      description: body?.description || '',
+      category: body?.category || 'food',
+      vendorType: body?.category || 'food',
+      address: body?.address || '',
+      logo: body?.logo || '',
+      owner: adminUserId,
+      isVerified: true,
+      fulfillmentMode: 'platform_buys',
+      isActive: true,
+      packs: body?.packs || [],
+    });
+
+    const items = Array.isArray(body?.items) ? body.items : [];
+    const docs = items
+      .filter((i: any) => String(i?.name || '').trim())
+      .map((i: any) => ({
+        vendor: vendor._id,
+        name: String(i.name).trim(),
+        description: String(i.description || ''),
+        price: Math.max(0, Number(i.price) || 0),
+        category: body?.category || 'food',
+        isAvailable: i.available !== false,
+        trackStock: false,
+        stockQuantity: 0,
+        unit: 'pack',
+        image: i.image || body?.logo || '',
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      }));
+    if (docs.length) await (this.vendorModel.db as any).collection('products').insertMany(docs);
+
+    return { ok: true, store: { _id: vendor._id, name, subdomain }, items: docs.length };
+  }
+
+  async listHostedStores() {
+    const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).select('storeName subdomain address category logo isActive').lean().exec();
+    const ids = stores.map((s: any) => s._id);
+    const counts = await (this.vendorModel.db as any).collection('products').aggregate([
+      { $match: { vendor: { $in: ids } } },
+      { $group: { _id: '$vendor', count: { $sum: 1 } } },
+    ]).toArray().catch(() => []);
+    const map: any = Object.fromEntries(counts.map((c: any) => [String(c._id), c.count]));
+    return stores.map((s: any) => ({ ...s, itemCount: map[String(s._id)] || 0 }));
+  }
+
   async findById(id: string, req?: any): Promise<Vendor> {
     const vendor = await this.vendorModel
       .findById(id)

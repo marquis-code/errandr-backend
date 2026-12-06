@@ -22,6 +22,24 @@ export class VendorsController {
     return this.vendorsService.addNotificationRequest(vendorId, body.email, body.pushSubscription);
   }
 
+  @Post('hosted-stores')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Create a hosted store with its catalogue' })
+  createHostedStore(@CurrentUser() user: User, @Body() body: any) {
+    return this.vendorsService.createHostedStore(String(user._id), body);
+  }
+
+  @Get('hosted-stores')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'List hosted stores' })
+  listHostedStores() {
+    return this.vendorsService.listHostedStores();
+  }
+
   @Post()
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()
