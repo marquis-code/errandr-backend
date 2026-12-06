@@ -498,7 +498,20 @@ export class VendorsService implements OnApplicationBootstrap {
   async listHostedStores() {
     // No select and no pipeline that can fail as a unit: the store documents are the answer, counts are optional.
     const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).lean().exec();
-    if (!stores.length) return [];
+    if (!stores.length) {
+      /*
+       * Self-reporting instead of a silent empty array. If the query finds nothing, say what this API's own database contains, so a wrong connection string or an unset flag is
+       * visible in one response rather than guessed at.
+       */
+      const totalVendors = await this.vendorModel.countDocuments().catch(() => -1);
+      const sample = await this.vendorModel.find({}).select('storeName subdomain fulfillmentMode').limit(25).lean().exec().catch(() => []);
+      return [{
+        diagnostic: true,
+        totalVendors,
+        modes: [...new Set(sample.map((v: any) => String(v.fulfillmentMode || 'missing')))],
+        stores: sample.map((v: any) => `${v.storeName} | ${v.subdomain} | ${v.fulfillmentMode || 'no-mode'}`),
+      }] as any;
+    }
 
     const ids = stores.map((s: any) => s._id);
     let counts: any[] = [];
