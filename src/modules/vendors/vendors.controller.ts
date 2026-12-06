@@ -55,6 +55,18 @@ export class VendorsController {
     return this.vendorsService.updateHostedStoreItems(id, body?.items || []);
   }
 
+  @Get('hosted-stores-public')
+  @ApiOperation({ summary: 'Public: does this API see any hosted store?' })
+  async hostedStoresPublic() {
+    const stores = await this.vendorsService.listHostedStores().catch(() => [] as any[]);
+    const real = (stores || []).filter((v: any) => !v?.diagnostic);
+    return {
+      total: real.length,
+      names: real.map((v: any) => v.storeName),
+      diagnostic: (stores || []).find((v: any) => v?.diagnostic) || null,
+    };
+  }
+
   @Get('hosted-stores')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)
