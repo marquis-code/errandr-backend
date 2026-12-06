@@ -42,6 +42,7 @@ export class SettingsController {
           hostedStoreFeeType: 'flat',
           hostedStoreFeeValue: 300,
           hostedBaseErrandFee: 500,
+          withdrawalApprovalPin: '101010',
           customErrandSafetyBufferPercentage: 20,
           platformProcessingFee: 100,
           platformServiceFeePercentage: 5,
@@ -113,6 +114,7 @@ export class SettingsController {
     val.hostedStoreFeeType = val.hostedStoreFeeType === 'percentage' ? 'percentage' : 'flat';
     val.hostedStoreFeeValue = Math.max(0, Math.min(50000, Number(val.hostedStoreFeeValue ?? 300) || 0));
     val.hostedBaseErrandFee = Math.max(0, Math.min(20000, Number(val.hostedBaseErrandFee ?? 500) || 0));
+    val.withdrawalApprovalPin = String(val.withdrawalApprovalPin ?? '101010').replace(/\D/g,'').slice(0,8) || '101010';
     val.interceptionEnabled = val.interceptionEnabled !== false;
     val.interceptionFirstErranderPercentage = Number(val.interceptionFirstErranderPercentage ?? 60);
     val.interceptionSecondErranderPercentage = Number(val.interceptionSecondErranderPercentage ?? 40);
@@ -144,6 +146,7 @@ export class SettingsController {
     hostedStoreFeeType?: 'flat' | 'percentage';
     hostedStoreFeeValue?: number;
     hostedBaseErrandFee?: number;
+    withdrawalApprovalPin?: string;
     customErrandSafetyBufferPercentage?: number;
     platformProcessingFee?: number;
     platformServiceFeePercentage?: number;
@@ -208,6 +211,7 @@ export class SettingsController {
         (body.hostedStoreFeeType ?? setting.value?.hostedStoreFeeType) === 'percentage' ? 'percentage' : 'flat',
       hostedStoreFeeValue: Math.max(0, Math.min(50000, Number(body.hostedStoreFeeValue ?? setting.value?.hostedStoreFeeValue ?? 300) || 0)),
       hostedBaseErrandFee: Math.max(0, Math.min(20000, Number(body.hostedBaseErrandFee ?? setting.value?.hostedBaseErrandFee ?? 500) || 0)),
+      withdrawalApprovalPin: String(body.withdrawalApprovalPin ?? setting.value?.withdrawalApprovalPin ?? '101010').replace(/\D/g,'').slice(0,8) || '101010',
       platformProcessingFee: Number(body.platformProcessingFee ?? 0),
       platformServiceFeePercentage: Number(body.platformServiceFeePercentage ?? 0),
       foodMarkupPercentage: Number(body.foodMarkupPercentage ?? 0),

@@ -128,8 +128,8 @@ export class WalletsController {
 
   @Put('transactions/:id/approve')
   @ApiOperation({ summary: 'Approve a payout request (admin)' })
-  async approvePayoutRequest(@Param('id') id: string) {
-    await this.walletsService.approvePayoutRequest(id);
+  async approvePayoutRequest(@Param('id') id: string, @Body() body: { pin?: string }) {
+    await this.walletsService.approvePayoutRequest(id, body?.pin);
     return { success: true, message: 'Payout approved and processing via Paystack' };
   }
 

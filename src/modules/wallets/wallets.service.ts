@@ -657,7 +657,22 @@ export class WalletsService implements OnModuleInit {
     }
   }
 
-  async approvePayoutRequest(transactionId: string): Promise<void> {
+  async approvePayoutRequest(transactionId: string, pin?: string): Promise<void> {
+    /*
+     * Money leaves on this call, so it needs a second factor the admin holds. The PIN is configured in settings and defaults to 101010; a wrong PIN closes the attempt before
+     * Paystack is touched.
+     */
+    const security = await this.systemSettingModel.findOne({ key: 'payout_security' }).lean().exec();
+    const adminSettings = await this.systemSettingModel.findOne({ key: 'custom_errand' }).lean().exec();
+    const expectedPin = String(
+      (security as any)?.value?.approvalPin
+      || (adminSettings as any)?.value?.withdrawalApprovalPin
+      || '101010',
+    );
+    if (String(pin || '').trim() !== expectedPin) {
+      throw new BadRequestException('That approval PIN is not correct. The payout was not sent.');
+    }
+
     const transaction = await this.transactionModel.findById(transactionId).populate({
       path: 'wallet',
       populate: { path: 'owner' }
