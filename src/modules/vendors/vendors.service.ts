@@ -415,6 +415,10 @@ export class VendorsService implements OnApplicationBootstrap {
       banner: body?.banner || '',
       owner: adminUserId,
       isVerified: true,
+      // A hosted store must be born visible: approved, online and attached to a campus, or the directory will hide it.
+      status: 'approved',
+      isOnline: true,
+      institution: body?.institution || new Types.ObjectId('6ad26b70fda36e944287748c'),
       fulfillmentMode: 'platform_buys',
       isActive: true,
       packs: body?.packs || [],
