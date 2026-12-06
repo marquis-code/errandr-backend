@@ -4426,6 +4426,71 @@ export class OrdersService {
    * The customer already paid the platform, so this is not new money — it moves the held reserve to the person who will stand at the counter and transfer it to the shop.
    * The rider records the shop's account first, because that is the account the money is going to, and the release is refused without it.
    */
+  /**
+   * The shop's receipt settles the difference.
+   *
+   * The order reserved an amount; the till charged something else. Charged less: the customer gets the difference back. Charged more: the customer is charged it, and if the
+   * wallet cannot cover it the shortfall is recorded rather than swallowed. Nothing here guesses — the ninja enters the figure on the receipt.
+   */
+  async settleStoreReceipt(orderId: string, riderUserId: string, actualAmount: number, note?: string): Promise<any> {
+    const order: any = await this.orderModel.findById(orderId);
+    if (!order) throw new NotFoundException('Order not found');
+    if (!order.platformBuys) throw new BadRequestException('This is not a hosted-store order');
+    if (order.hostedReceipt?.settledAt) throw new BadRequestException('This receipt has already been settled');
+
+    const errander: any = await this.erranderModel.findOne({ user: new Types.ObjectId(riderUserId) }).select('_id').lean().exec();
+    const assignedId = String(order.errander?._id || order.errander || '');
+    if (!assignedId || (assignedId !== String(riderUserId) && assignedId !== String(errander?._id || ''))) {
+      throw new BadRequestException('Only the assigned ninja can settle this receipt');
+    }
+
+    const actual = Math.max(0, Math.round(Number(actualAmount) || 0));
+    if (actual <= 0) throw new BadRequestException('Enter what the shop actually charged');
+
+    const reserved = Math.max(0, Number(order.storeCostReserve) || 0);
+    const delta = actual - reserved;
+    let refunded = 0;
+    let charged = 0;
+    const customerId = String(order.customer?._id || order.customer || '');
+
+    if (delta < 0 && customerId) {
+      refunded = Math.abs(delta);
+      await this.walletsService.creditWallet(customerId, refunded, `Refund — shop charged less on #${order.orderNumber}`, String(order._id), `receipt_refund_${String(order._id)}`, 'refund');
+    } else if (delta > 0 && customerId) {
+      try {
+        await this.walletsService.debitWallet(customerId, delta, `Shop charged more on #${order.orderNumber}`, 'payment');
+        charged = delta;
+      } catch {
+        await this.walletsService.forceDebitWallet(customerId, delta, `Shop charged more on #${order.orderNumber}`);
+        charged = delta;
+      }
+    }
+
+    order.hostedReceipt = { actualAmount: actual, delta, refunded, charged, note: String(note || '').slice(0, 300), settledAt: new Date() };
+    order.total = Math.max(0, Number(order.total || 0) + delta);
+    order.statusHistory.push({
+      status: order.status,
+      timestamp: new Date(),
+      note: delta === 0
+        ? `Receipt matched the reserve (N${actual.toLocaleString()})`
+        : delta < 0 ? `Shop charged N${actual.toLocaleString()}; N${refunded.toLocaleString()} refunded` : `Shop charged N${actual.toLocaleString()}; N${charged.toLocaleString()} charged`,
+    });
+    await order.save();
+
+    if (customerId) {
+      await this.notificationsService.sendNotification(customerId, {
+        title: 'Shop receipt settled',
+        message: delta === 0
+          ? `The shop charged exactly what was reserved: N${actual.toLocaleString()}.`
+          : delta < 0 ? `The shop charged N${actual.toLocaleString()}. N${refunded.toLocaleString()} has been refunded to your wallet.` : `The shop charged N${actual.toLocaleString()} — N${charged.toLocaleString()} was charged to your wallet.`,
+        type: 'hosted_receipt',
+        data: { orderId: String(order._id) },
+      } as any).catch(() => undefined);
+    }
+
+    return { ok: true, actualAmount: actual, delta, refunded, charged };
+  }
+
   /** The ninja names their fee for a hosted-store trip. The customer accepts or declines before any money moves. */
   async proposeHostedFee(orderId: string, riderUserId: string, amount: number): Promise<any> {
     const order: any = await this.orderModel.findById(orderId);

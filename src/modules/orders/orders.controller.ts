@@ -504,6 +504,18 @@ async getMyVendorOrders(
   }
 
   
+  @Post(':id/store-receipt')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Ninja: settle the shop receipt, refunding or charging the difference' })
+  settleStoreReceipt(
+    @CurrentUser() user: User,
+    @Param('id') id: string,
+    @Body() body: { actualAmount: number; note?: string },
+  ) {
+    return this.ordersService.settleStoreReceipt(id, String(user._id), Number(body?.actualAmount), body?.note);
+  }
+
   @Post(':id/hosted-fee/propose')
   @UseGuards(JwtAuthGuard)
   @ApiBearerAuth()

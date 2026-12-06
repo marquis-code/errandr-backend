@@ -318,6 +318,26 @@ export class Order extends Document {
   @Prop({ type: Boolean, default: false })
   platformBuys?: boolean;
 
+  /** What the shop actually charged, and how the difference was settled. */
+  @Prop({
+    type: {
+      actualAmount: Number,
+      delta: Number,
+      refunded: Number,
+      charged: Number,
+      note: String,
+      settledAt: Date,
+    },
+  })
+  hostedReceipt?: {
+    actualAmount: number;
+    delta: number;
+    refunded: number;
+    charged: number;
+    note?: string;
+    settledAt?: Date;
+  };
+
   /** The platform's own fee for handling a hosted-store purchase. */
   @Prop({ type: Number, default: 0 })
   hostedStoreFee?: number;
