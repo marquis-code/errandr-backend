@@ -58,12 +58,17 @@ export class VendorsController {
   @Get('hosted-stores-public')
   @ApiOperation({ summary: 'Public: does this API see any hosted store?' })
   async hostedStoresPublic() {
-    const stores = await this.vendorsService.listHostedStores().catch(() => [] as any[]);
+    let error: string | null = null;
+    const stores = await this.vendorsService.listHostedStores().catch((e: any) => {
+      error = String(e?.message || e);
+      return [] as any[];
+    });
     const real = (stores || []).filter((v: any) => !v?.diagnostic);
     return {
       total: real.length,
       names: real.map((v: any) => v.storeName),
       diagnostic: (stores || []).find((v: any) => v?.diagnostic) || null,
+      error,
     };
   }
 
