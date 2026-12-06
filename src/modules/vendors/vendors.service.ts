@@ -437,7 +437,7 @@ export class VendorsService implements OnApplicationBootstrap {
         trackStock: false,
         stockQuantity: 0,
         unit: 'pack',
-        image: i.image || body?.logo || '',
+        image: i.image || '',
         createdAt: new Date(),
         updatedAt: new Date(),
       }));
@@ -466,15 +466,15 @@ export class VendorsService implements OnApplicationBootstrap {
 
   async hostedStoreItems(storeId: string) {
     const items = await (this.vendorModel.db as any).collection('products')
-      .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1 }).toArray();
-    return items.map((i: any) => ({ name: i.name, price: Number(i.price) || 0, available: i.isAvailable !== false }));
+      .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1, image: 1, description: 1 }).toArray();
+    return items.map((i: any) => ({ name: i.name, price: Number(i.price) || 0, available: i.isAvailable !== false, image: i.image || '', description: i.description || '' }));
   }
 
   /** Replace a hosted store's catalogue: prices and availability first, then anything absent from the list. */
   async updateHostedStoreItems(storeId: string, items: any[]) {
     const clean = (Array.isArray(items) ? items : [])
       .filter((i: any) => String(i?.name || '').trim())
-      .map((i: any) => ({ name: String(i.name).trim(), price: Math.max(0, Number(i.price) || 0), available: i.available !== false }));
+      .map((i: any) => ({ name: String(i.name).trim(), price: Math.max(0, Number(i.price) || 0), available: i.available !== false, image: String(i.image || ''), description: String(i.description || '') }));
 
     const db = this.vendorModel.db as any;
     const vendorId = new Types.ObjectId(storeId);
@@ -486,11 +486,11 @@ export class VendorsService implements OnApplicationBootstrap {
     for (const item of clean) {
       const found = existing.find((e: any) => e.name === item.name);
       if (found) {
-        await db.collection('products').updateOne({ _id: found._id }, { $set: { price: item.price, isAvailable: item.available, updatedAt: new Date() } });
+        await db.collection('products').updateOne({ _id: found._id }, { $set: { price: item.price, isAvailable: item.available, image: item.image, description: item.description, updatedAt: new Date() } });
       } else {
         await db.collection('products').insertOne({
-          vendor: vendorId, name: item.name, description: '', price: item.price, category: 'food',
-          isAvailable: item.available, trackStock: false, stockQuantity: 0, unit: 'pack', image: '',
+          vendor: vendorId, name: item.name, price: item.price, category: 'food',
+          isAvailable: item.available, trackStock: false, stockQuantity: 0, unit: 'pack', image: item.image, description: item.description,
           createdAt: new Date(), updatedAt: new Date(),
         });
       }
