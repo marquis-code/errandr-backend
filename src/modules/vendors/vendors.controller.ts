@@ -31,6 +31,14 @@ export class VendorsController {
     return this.vendorsService.createHostedStore(String(user._id), body);
   }
 
+  @Put('hosted-stores/:id')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  updateHostedStore(@Param('id') id: string, @Body() body: any) {
+    return this.vendorsService.updateHostedStore(id, body);
+  }
+
   @Get('hosted-stores/:id/items')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)

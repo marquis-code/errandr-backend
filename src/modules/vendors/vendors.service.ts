@@ -402,6 +402,22 @@ export class VendorsService implements OnApplicationBootstrap {
     return { ok: true, store: { _id: vendor._id, name, subdomain }, items: docs.length };
   }
 
+  /** Change the store's own presentation: name, description, logo and cover image. */
+  async updateHostedStore(storeId: string, body: any) {
+    const update: any = {};
+    if (body?.name !== undefined) update.storeName = String(body.name).trim();
+    if (body?.description !== undefined) update.description = String(body.description);
+    if (body?.category !== undefined) update.category = String(body.category);
+    if (body?.address !== undefined) update.address = String(body.address);
+    if (body?.logo !== undefined) update.logo = String(body.logo);
+    if (body?.banner !== undefined) update.banner = String(body.banner);
+    update.updatedAt = new Date();
+
+    const vendor = await this.vendorModel.findByIdAndUpdate(storeId, { $set: update }, { new: true }).lean().exec();
+    if (!vendor) throw new NotFoundException('Store not found');
+    return { ok: true, store: { _id: (vendor as any)._id, name: (vendor as any).storeName, logo: (vendor as any).logo, banner: (vendor as any).banner } };
+  }
+
   async hostedStoreItems(storeId: string) {
     const items = await (this.vendorModel.db as any).collection('products')
       .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1 }).toArray();
