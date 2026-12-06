@@ -155,6 +155,13 @@ export class Vendor extends Document {
     },
     default: null,
   })
+  pharmacyLicence?: {
+    pcnPremisesLicence?: string;
+    superintendentPharmacist?: string;
+    superintendentRegNumber?: string;
+    licenceExpiresAt?: Date;
+  };
+
   /**
    * Who fulfils an order.
    *
@@ -167,13 +174,6 @@ export class Vendor extends Document {
   /** How a pharmacy buys: the lead time between ordering and delivery, used for reorder suggestions. */
   @Prop({ type: Number, default: 7 })
   reorderLeadDays?: number;
-
-  pharmacyLicence?: {
-    pcnPremisesLicence?: string;
-    superintendentPharmacist?: string;
-    superintendentRegNumber?: string;
-    licenceExpiresAt?: Date;
-  };
 
   @Prop({ type: Boolean, default: false })
   handlesColdChain?: boolean;
