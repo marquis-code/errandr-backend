@@ -358,6 +358,44 @@ export class VendorsService implements OnApplicationBootstrap {
   }
 
   /** Create a store that is not onboarded: its catalogue is listed, the platform buys from it on the customer's behalf. */
+  /**
+   * Food stores have two catalogues: `products` for the storefront and cart, `menuitems` for the admin menu manager. A hosted store has no dashboard, so this keeps the
+   * second one in step with the first — otherwise a store that looks stocked to students looks empty to the admin who just created it.
+   */
+  private async mirrorHostedMenu(vendorId: any): Promise<void> {
+    const db = this.vendorModel.db as any;
+    const vendor = await this.vendorModel.findById(vendorId).select('category vendorType').lean().exec();
+    const kind = String((vendor as any)?.category || (vendor as any)?.vendorType || '').toLowerCase();
+    if (!['food', 'restaurant', 'eatery', 'drinks'].includes(kind)) return;
+
+    let category = await db.collection('menucategories').findOne({ vendorId });
+    if (!category) {
+      const created = await db.collection('menucategories').insertOne({ name: 'Menu', vendorId, sortOrder: 0, isActive: true, createdAt: new Date(), updatedAt: new Date() });
+      category = { _id: created.insertedId };
+    }
+
+    const products = await db.collection('products').find({ vendor: vendorId }).toArray();
+    await db.collection('menuitems').deleteMany({ vendorId });
+    if (!products.length) return;
+
+    await db.collection('menuitems').insertMany(products.map((p: any) => ({
+      name: p.name,
+      description: p.description || '',
+      categoryId: category._id,
+      vendorId,
+      pricePerPortion: Number(p.price) || 0,
+      portionUnit: 'plate',
+      image: p.image || '',
+      trackStock: false,
+      stockQuantity: 0,
+      isAvailable: p.isAvailable !== false,
+      isPrepaidByPlatform: false,
+      isPackagingFeeIncluded: false,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    })));
+  }
+
   async createHostedStore(adminUserId: string, body: any) {
     const name = String(body?.name || '').trim();
     if (!name) throw new BadRequestException('Store name is required');
@@ -371,6 +409,7 @@ export class VendorsService implements OnApplicationBootstrap {
       description: body?.description || '',
       category: body?.category || 'food',
       vendorType: body?.category || 'food',
+      businessType: 'food',
       address: body?.address || '',
       logo: body?.logo || '',
       owner: adminUserId,
@@ -398,6 +437,7 @@ export class VendorsService implements OnApplicationBootstrap {
         updatedAt: new Date(),
       }));
     if (docs.length) await (this.vendorModel.db as any).collection('products').insertMany(docs);
+    await this.mirrorHostedMenu(vendor._id);
 
     return { ok: true, store: { _id: vendor._id, name, subdomain }, items: docs.length };
   }
@@ -409,6 +449,7 @@ export class VendorsService implements OnApplicationBootstrap {
     if (body?.description !== undefined) update.description = String(body.description);
     if (body?.category !== undefined) update.category = String(body.category);
     if (body?.address !== undefined) update.address = String(body.address);
+    if (body?.businessType !== undefined) update.businessType = String(body.businessType);
     if (body?.logo !== undefined) update.logo = String(body.logo);
     if (body?.banner !== undefined) update.banner = String(body.banner);
     update.updatedAt = new Date();
@@ -449,6 +490,7 @@ export class VendorsService implements OnApplicationBootstrap {
         });
       }
     }
+    await this.mirrorHostedMenu(vendorId);
     return { ok: true, items: clean.length };
   }
 
