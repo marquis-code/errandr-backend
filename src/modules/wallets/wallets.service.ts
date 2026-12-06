@@ -590,18 +590,10 @@ export class WalletsService implements OnModuleInit {
     // Already deducted atomically above; only the user mirror is adjusted here.
     await this.userModel.findByIdAndUpdate(userId, { $inc: { walletBalance: -amount } });
 
-    // Log the fee transaction if applicable
-    if (processingFee > 0) {
-      await this.transactionModel.create({
-        wallet: wallet._id,
-        amount: processingFee,
-        type: TransactionType.DEBIT,
-        status: TransactionStatus.COMPLETED,
-        description: isInstant ? 'Instant withdrawal processing fee' : 'Daily settlement processing fee',
-        reference: `FEE-${reference}`,
-      });
-    }
-
+    /*
+     * No separate fee transaction. The fee is already visible as the gap between the amount deducted and the amount transferred, and recording it again made the ledger
+     * read lower than the wallet for every withdrawal that carried one.
+     */
     // Log Transaction for the net payout (Queued for automated processing)
     const transaction = await this.transactionModel.create({
       wallet: wallet._id,
