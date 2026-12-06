@@ -744,26 +744,19 @@ export class WalletsService implements OnModuleInit {
       transaction.description = `Payout failed: ${error.message}`;
       await transaction.save();
 
-      // Refund the wallet balance — and record the refund, or the ledger no longer adds up to the balance.
+      // A payout that never left leaves no trace: the debit is removed, not reversed. The balance is restored below.
+      await this.transactionModel.deleteOne({ _id: transaction._id }).catch(() => undefined);
+
+      // Refund the wallet balance.
       const wallet = transaction.wallet as any;
       if (wallet) {
         wallet.balance += transaction.amount;
         await wallet.save();
 
-        await this.transactionModel.create({
-          wallet: wallet._id,
-          amount: transaction.amount,
-          type: TransactionType.CREDIT,
-          description: `Reversal — payout failed: ${String(error.message || 'transfer refused').slice(0, 120)}`,
-          reference: `payout_reversal_${String(transaction._id)}`,
-          status: TransactionStatus.COMPLETED,
-          actionType: 'refund',
-        }).catch(() => undefined);
-        
         // Refund the user's walletBalance
         if (wallet.owner) {
-          await this.userModel.findByIdAndUpdate(wallet.owner._id || wallet.owner, { 
-            $inc: { walletBalance: transaction.amount } 
+          await this.userModel.findByIdAndUpdate(wallet.owner._id || wallet.owner, {
+            $inc: { walletBalance: transaction.amount },
           });
         }
       }
