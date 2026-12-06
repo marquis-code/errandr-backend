@@ -368,20 +368,26 @@ export class VendorsService implements OnApplicationBootstrap {
     const kind = String((vendor as any)?.category || (vendor as any)?.vendorType || '').toLowerCase();
     if (!['food', 'restaurant', 'eatery', 'drinks'].includes(kind)) return;
 
-    let category = await db.collection('menucategories').findOne({ vendorId });
-    if (!category) {
-      const created = await db.collection('menucategories').insertOne({ name: 'Menu', vendorId, sortOrder: 0, isActive: true, createdAt: new Date(), updatedAt: new Date() });
-      category = { _id: created.insertedId };
-    }
-
     const products = await db.collection('products').find({ vendor: vendorId }).toArray();
     await db.collection('menuitems').deleteMany({ vendorId });
     if (!products.length) return;
 
+    // One menu category per group the admin used: Extras, Shawarma, Drinks.
+    const groups = [...new Set(products.map((p: any) => String(p.group || p.category || 'Menu')))] as string[];
+    const categoryIds: Record<string, any> = {};
+    for (const group of groups) {
+      let category = await db.collection('menucategories').findOne({ vendorId, name: group });
+      if (!category) {
+        const created = await db.collection('menucategories').insertOne({ name: group, vendorId, sortOrder: groups.indexOf(group), isActive: true, createdAt: new Date(), updatedAt: new Date() });
+        category = { _id: created.insertedId };
+      }
+      categoryIds[group] = category._id;
+    }
+
     await db.collection('menuitems').insertMany(products.map((p: any) => ({
       name: p.name,
       description: p.description || '',
-      categoryId: category._id,
+      categoryId: categoryIds[String(p.group || p.category || 'Menu')],
       vendorId,
       pricePerPortion: Number(p.price) || 0,
       portionUnit: 'plate',
@@ -432,7 +438,8 @@ export class VendorsService implements OnApplicationBootstrap {
         name: String(i.name).trim(),
         description: String(i.description || ''),
         price: Math.max(0, Number(i.price) || 0),
-        category: body?.category || 'food',
+        category: String(i.group || body?.category || 'food'),
+        group: String(i.group || ''),
         isAvailable: i.available !== false,
         trackStock: false,
         stockQuantity: 0,
@@ -466,15 +473,15 @@ export class VendorsService implements OnApplicationBootstrap {
 
   async hostedStoreItems(storeId: string) {
     const items = await (this.vendorModel.db as any).collection('products')
-      .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1, image: 1, description: 1 }).toArray();
-    return items.map((i: any) => ({ name: i.name, price: Number(i.price) || 0, available: i.isAvailable !== false, image: i.image || '', description: i.description || '' }));
+      .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1, image: 1, description: 1, group: 1, category: 1 }).toArray();
+    return items.map((i: any) => ({ name: i.name, price: Number(i.price) || 0, available: i.isAvailable !== false, image: i.image || '', description: i.description || '', group: i.group || i.category || '' }));
   }
 
   /** Replace a hosted store's catalogue: prices and availability first, then anything absent from the list. */
   async updateHostedStoreItems(storeId: string, items: any[]) {
     const clean = (Array.isArray(items) ? items : [])
       .filter((i: any) => String(i?.name || '').trim())
-      .map((i: any) => ({ name: String(i.name).trim(), price: Math.max(0, Number(i.price) || 0), available: i.available !== false, image: String(i.image || ''), description: String(i.description || '') }));
+      .map((i: any) => ({ name: String(i.name).trim(), price: Math.max(0, Number(i.price) || 0), available: i.available !== false, image: String(i.image || ''), description: String(i.description || ''), group: String(i.group || '') }));
 
     const db = this.vendorModel.db as any;
     const vendorId = new Types.ObjectId(storeId);
@@ -486,10 +493,10 @@ export class VendorsService implements OnApplicationBootstrap {
     for (const item of clean) {
       const found = existing.find((e: any) => e.name === item.name);
       if (found) {
-        await db.collection('products').updateOne({ _id: found._id }, { $set: { price: item.price, isAvailable: item.available, image: item.image, description: item.description, updatedAt: new Date() } });
+        await db.collection('products').updateOne({ _id: found._id }, { $set: { price: item.price, isAvailable: item.available, image: item.image, description: item.description, group: item.group, category: item.group || 'food', updatedAt: new Date() } });
       } else {
         await db.collection('products').insertOne({
-          vendor: vendorId, name: item.name, price: item.price, category: 'food',
+          vendor: vendorId, name: item.name, price: item.price, category: item.group || 'food', group: item.group,
           isAvailable: item.available, trackStock: false, stockQuantity: 0, unit: 'pack', image: item.image, description: item.description,
           createdAt: new Date(), updatedAt: new Date(),
         });
