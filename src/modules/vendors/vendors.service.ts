@@ -496,15 +496,35 @@ export class VendorsService implements OnApplicationBootstrap {
   }
 
   async listHostedStores() {
-    // Never let a count aggregation take the whole page down with it.
-    const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).select('storeName subdomain address category logo banner isActive').lean().exec();
+    // No select and no pipeline that can fail as a unit: the store documents are the answer, counts are optional.
+    const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).lean().exec();
+    if (!stores.length) return [];
+
     const ids = stores.map((s: any) => s._id);
-    const counts = await (this.vendorModel.db as any).collection('products').aggregate([
-      { $match: { vendor: { $in: ids } } },
-      { $group: { _id: '$vendor', count: { $sum: 1 } } },
-    ]).toArray().catch(() => [] as any[]);
-    const map: any = Object.fromEntries(counts.map((c: any) => [String(c._id), c.count]));
-    return stores.map((s: any) => ({ ...s, itemCount: map[String(s._id)] || 0 }));
+    let counts: any[] = [];
+    try {
+      counts = await (this.vendorModel.db as any).collection('products').aggregate([
+        { $match: { vendor: { $in: ids } } },
+        { $group: { _id: '$vendor', count: { $sum: 1 } } },
+      ]).toArray();
+    } catch (error: any) {
+      console.error('hosted store item counts failed:', error?.message || error);
+    }
+
+    const map: any = {};
+    (counts || []).forEach((c: any) => { map[String(c._id)] = c.count; });
+
+    return stores.map((s: any) => ({
+      _id: s._id,
+      storeName: s.storeName,
+      subdomain: s.subdomain,
+      address: s.address || '',
+      category: s.category || '',
+      logo: s.logo || '',
+      banner: s.banner || '',
+      isActive: s.isActive,
+      itemCount: map[String(s._id)] || 0,
+    }));
   }
 
   async findById(id: string, req?: any): Promise<Vendor> {
