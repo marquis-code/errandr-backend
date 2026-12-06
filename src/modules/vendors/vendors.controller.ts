@@ -31,6 +31,22 @@ export class VendorsController {
     return this.vendorsService.createHostedStore(String(user._id), body);
   }
 
+  @Get('hosted-stores/:id/items')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  hostedStoreItems(@Param('id') id: string) {
+    return this.vendorsService.hostedStoreItems(id);
+  }
+
+  @Put('hosted-stores/:id/items')
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles(UserRole.ADMIN)
+  @ApiBearerAuth()
+  updateHostedStoreItems(@Param('id') id: string, @Body() body: { items: any[] }) {
+    return this.vendorsService.updateHostedStoreItems(id, body?.items || []);
+  }
+
   @Get('hosted-stores')
   @UseGuards(JwtAuthGuard, RolesGuard)
   @Roles(UserRole.ADMIN)

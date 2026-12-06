@@ -402,6 +402,40 @@ export class VendorsService implements OnApplicationBootstrap {
     return { ok: true, store: { _id: vendor._id, name, subdomain }, items: docs.length };
   }
 
+  async hostedStoreItems(storeId: string) {
+    const items = await (this.vendorModel.db as any).collection('products')
+      .find({ vendor: new Types.ObjectId(storeId) }).project({ name: 1, price: 1, isAvailable: 1 }).toArray();
+    return items.map((i: any) => ({ name: i.name, price: Number(i.price) || 0, available: i.isAvailable !== false }));
+  }
+
+  /** Replace a hosted store's catalogue: prices and availability first, then anything absent from the list. */
+  async updateHostedStoreItems(storeId: string, items: any[]) {
+    const clean = (Array.isArray(items) ? items : [])
+      .filter((i: any) => String(i?.name || '').trim())
+      .map((i: any) => ({ name: String(i.name).trim(), price: Math.max(0, Number(i.price) || 0), available: i.available !== false }));
+
+    const db = this.vendorModel.db as any;
+    const vendorId = new Types.ObjectId(storeId);
+    const existing = await db.collection('products').find({ vendor: vendorId }).project({ name: 1 }).toArray();
+    const keep = new Set(clean.map((i) => i.name));
+
+    await db.collection('products').deleteMany({ vendor: vendorId, name: { $nin: [...keep] } });
+
+    for (const item of clean) {
+      const found = existing.find((e: any) => e.name === item.name);
+      if (found) {
+        await db.collection('products').updateOne({ _id: found._id }, { $set: { price: item.price, isAvailable: item.available, updatedAt: new Date() } });
+      } else {
+        await db.collection('products').insertOne({
+          vendor: vendorId, name: item.name, description: '', price: item.price, category: 'food',
+          isAvailable: item.available, trackStock: false, stockQuantity: 0, unit: 'pack', image: '',
+          createdAt: new Date(), updatedAt: new Date(),
+        });
+      }
+    }
+    return { ok: true, items: clean.length };
+  }
+
   async listHostedStores() {
     const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).select('storeName subdomain address category logo isActive').lean().exec();
     const ids = stores.map((s: any) => s._id);
