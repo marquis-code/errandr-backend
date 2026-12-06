@@ -1708,6 +1708,10 @@ export class OrdersService {
         ? Math.round((subtotal * Math.min(100, feeValue)) / 100)
         : feeValue;
       platformShare += hostedStoreFee;
+
+      // The ninja's errand fee never goes below the configured base; it can be negotiated upward only.
+      const baseErrandFee = Math.max(0, Number(hostedValue.hostedBaseErrandFee ?? 500) || 0);
+      if (deliveryFee < baseErrandFee) deliveryFee = baseErrandFee;
     }
 
     const total = subtotal + deliveryFee + serviceFee + packagingFee + platformProcessingFee - discount + hostedStoreFee;
@@ -4427,7 +4431,9 @@ export class OrdersService {
     const order: any = await this.orderModel.findById(orderId);
     if (!order) throw new NotFoundException('Order not found');
     if (!order.platformBuys) throw new BadRequestException('This order is not a hosted-store trip');
-    if (Number(amount) <= 0) throw new BadRequestException('Enter the fee you are asking for');
+    const hostedCfg = await this.settingModel.findOne({ key: 'custom_errand' }).lean().exec();
+    const baseFee = Math.max(0, Number((hostedCfg as any)?.value?.hostedBaseErrandFee ?? 500) || 0);
+    if (Number(amount) < baseFee) throw new BadRequestException(`The minimum fee for this trip is N${baseFee.toLocaleString()}`);
     if (order.erranderFeeProposal?.status === 'accepted') throw new BadRequestException('The fee is already agreed');
 
     const errander: any = await this.erranderModel.findOne({ user: new Types.ObjectId(riderUserId) }).select('_id').lean().exec();

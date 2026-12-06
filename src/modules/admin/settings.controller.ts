@@ -41,6 +41,7 @@ export class SettingsController {
           consultationServiceFeeType: 'flat',
           hostedStoreFeeType: 'flat',
           hostedStoreFeeValue: 300,
+          hostedBaseErrandFee: 500,
           customErrandSafetyBufferPercentage: 20,
           platformProcessingFee: 100,
           platformServiceFeePercentage: 5,
@@ -111,6 +112,7 @@ export class SettingsController {
     val.consultationServiceFeeType = val.consultationServiceFeeType === 'percentage' ? 'percentage' : 'flat';
     val.hostedStoreFeeType = val.hostedStoreFeeType === 'percentage' ? 'percentage' : 'flat';
     val.hostedStoreFeeValue = Math.max(0, Math.min(50000, Number(val.hostedStoreFeeValue ?? 300) || 0));
+    val.hostedBaseErrandFee = Math.max(0, Math.min(20000, Number(val.hostedBaseErrandFee ?? 500) || 0));
     val.interceptionEnabled = val.interceptionEnabled !== false;
     val.interceptionFirstErranderPercentage = Number(val.interceptionFirstErranderPercentage ?? 60);
     val.interceptionSecondErranderPercentage = Number(val.interceptionSecondErranderPercentage ?? 40);
@@ -141,6 +143,7 @@ export class SettingsController {
     consultationServiceFeeType?: 'flat' | 'percentage';
     hostedStoreFeeType?: 'flat' | 'percentage';
     hostedStoreFeeValue?: number;
+    hostedBaseErrandFee?: number;
     customErrandSafetyBufferPercentage?: number;
     platformProcessingFee?: number;
     platformServiceFeePercentage?: number;
@@ -204,6 +207,7 @@ export class SettingsController {
       hostedStoreFeeType:
         (body.hostedStoreFeeType ?? setting.value?.hostedStoreFeeType) === 'percentage' ? 'percentage' : 'flat',
       hostedStoreFeeValue: Math.max(0, Math.min(50000, Number(body.hostedStoreFeeValue ?? setting.value?.hostedStoreFeeValue ?? 300) || 0)),
+      hostedBaseErrandFee: Math.max(0, Math.min(20000, Number(body.hostedBaseErrandFee ?? setting.value?.hostedBaseErrandFee ?? 500) || 0)),
       platformProcessingFee: Number(body.platformProcessingFee ?? 0),
       platformServiceFeePercentage: Number(body.platformServiceFeePercentage ?? 0),
       foodMarkupPercentage: Number(body.foodMarkupPercentage ?? 0),
