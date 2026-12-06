@@ -60,8 +60,14 @@ export class VendorsController {
   @Roles(UserRole.ADMIN)
   @ApiBearerAuth()
   @ApiOperation({ summary: 'List hosted stores' })
-  listHostedStores() {
-    return this.vendorsService.listHostedStores();
+  async listHostedStores() {
+    // A listing failure must not take the admin page down; an empty list is recoverable, a 500 is not.
+    try {
+      return await this.vendorsService.listHostedStores();
+    } catch (error) {
+      console.error('Hosted stores listing failed:', (error as any)?.message || error);
+      return [];
+    }
   }
 
   @Post()

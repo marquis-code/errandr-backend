@@ -412,6 +412,7 @@ export class VendorsService implements OnApplicationBootstrap {
       businessType: 'food',
       address: body?.address || '',
       logo: body?.logo || '',
+      banner: body?.banner || '',
       owner: adminUserId,
       isVerified: true,
       fulfillmentMode: 'platform_buys',
@@ -495,12 +496,13 @@ export class VendorsService implements OnApplicationBootstrap {
   }
 
   async listHostedStores() {
-    const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).select('storeName subdomain address category logo isActive').lean().exec();
+    // Never let a count aggregation take the whole page down with it.
+    const stores = await this.vendorModel.find({ fulfillmentMode: 'platform_buys' }).select('storeName subdomain address category logo banner isActive').lean().exec();
     const ids = stores.map((s: any) => s._id);
     const counts = await (this.vendorModel.db as any).collection('products').aggregate([
       { $match: { vendor: { $in: ids } } },
       { $group: { _id: '$vendor', count: { $sum: 1 } } },
-    ]).toArray().catch(() => []);
+    ]).toArray().catch(() => [] as any[]);
     const map: any = Object.fromEntries(counts.map((c: any) => [String(c._id), c.count]));
     return stores.map((s: any) => ({ ...s, itemCount: map[String(s._id)] || 0 }));
   }
