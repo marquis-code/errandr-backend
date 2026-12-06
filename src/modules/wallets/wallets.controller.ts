@@ -126,6 +126,15 @@ export class WalletsController {
     return this.walletsService.getGlobalStats();
   }
 
+  @Get('withdrawal-quote')
+  @UseGuards(JwtAuthGuard)
+  @ApiBearerAuth()
+  @ApiOperation({ summary: 'Fee and net amount for a withdrawal before requesting it' })
+  async withdrawalQuote(@Req() req: any, @Query('amount') amount?: string, @Query('instant') instant?: string) {
+    const wallet = await this.walletsService.getOrCreateWallet(String(req.user?._id));
+    return this.walletsService.withdrawalQuote(Number(amount) || 0, instant === 'true', (wallet as any)?.payoutPreference);
+  }
+
   @Put('transactions/:id/approve')
   @ApiOperation({ summary: 'Approve a payout request (admin)' })
   async approvePayoutRequest(@Param('id') id: string, @Body() body: { pin?: string }) {

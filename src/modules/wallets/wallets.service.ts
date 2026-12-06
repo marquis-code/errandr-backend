@@ -505,6 +505,21 @@ export class WalletsService implements OnModuleInit {
     };
   }
 
+  /** What a withdrawal will cost before it is requested, so the vendor sees the same numbers the payout will use. */
+  withdrawalQuote(amount: number, instant: boolean, preference?: string): { amount: number; fee: number; net: number; speed: string } {
+    const value = Math.max(0, Math.round(Number(amount) || 0));
+    let fee = 0;
+    let speed = 'monthly';
+    if (instant) {
+      fee = Math.max(50, Math.round(value * 0.01));
+      speed = 'instant';
+    } else if (preference === PayoutPreference.DAILY) {
+      fee = Math.round(value * 0.005);
+      speed = 'daily';
+    }
+    return { amount: value, fee, net: Math.max(0, value - fee), speed };
+  }
+
   async withdrawFunds(userId: string, amount: number, userEmail: string, userName: string, selectedBankAccount?: { accountNumber: string, bankCode: string }, isInstant?: boolean): Promise<void> {
     const wallet = await this.getWallet(userId);
 
@@ -512,11 +527,21 @@ export class WalletsService implements OnModuleInit {
     let minPayout = setting?.value?.amount ? Number(setting.value.amount) : 1000; // default 1000
     let processingFee = 0;
 
-    if (isInstant || wallet.payoutPreference === PayoutPreference.DAILY) {
-      minPayout = Math.max(minPayout, 5000); // Higher threshold for daily/instant
-      processingFee = 50; // Flat fee for daily/instant sweeps
+    /*
+     * One fee per speed, stated plainly.
+     *
+     * Instant costs 1% (at least N50); daily costs 0.5%; monthly is free. Previously a flat N50 and a 1% deduction were charged for the same instant payout — two fees for one
+     * service, neither shown to the vendor.
+     */
+    if (isInstant) {
+      minPayout = Math.max(minPayout, 5000);
+      processingFee = Math.max(50, Math.round(amount * 0.01));
+    } else if (wallet.payoutPreference === PayoutPreference.DAILY) {
+      minPayout = Math.max(minPayout, 5000);
+      processingFee = Math.round(amount * 0.005);
     } else if (wallet.payoutPreference === PayoutPreference.MONTHLY) {
-      minPayout = 100; // Lower threshold for monthly
+      minPayout = 100;
+      processingFee = 0;
     }
 
     if (amount < minPayout) {
@@ -706,7 +731,7 @@ export class WalletsService implements OnModuleInit {
     });
 
     const isInstant = transaction.metadata.isInstant === true;
-    const payoutAmount = isInstant ? Math.round(transaction.amount * 0.99) : transaction.amount;
+    const payoutAmount = transaction.amount;
 
     // Initiate Paystack Transfer
     try {
